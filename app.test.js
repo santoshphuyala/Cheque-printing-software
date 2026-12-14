@@ -15,6 +15,7 @@ const {
   findBankPreset,
   topFromBaseline,
   withStars,
+  mmToLayoutInches,
   formatAmount,
   isValidAmount,
   normalizeCheque,
@@ -301,4 +302,13 @@ test('stars and baseline helpers', () => {
   assert.equal(withStars(''), '');
   assert.equal(formatChequeAmount(12345678, true), '**1,23,45,678.00**');
   assert.equal(topFromBaseline(0.97, 14), 0.84);
+});
+
+test('mmToLayoutInches converts ruler readings to layout values', () => {
+  assert.deepEqual(mmToLayoutInches(25.4), { inches: 1, topForLine: 0.85, topForBoxMiddle: 0.91 });
+  assert.deepEqual(mmToLayoutInches('190.5'), { inches: 7.5, topForLine: 7.35, topForBoxMiddle: 7.41 });
+  assert.equal(mmToLayoutInches(2).topForLine, 0);
+  assert.equal(mmToLayoutInches(''), null);
+  assert.equal(mmToLayoutInches(-1), null);
+  assert.equal(mmToLayoutInches('abc'), null);
 });
