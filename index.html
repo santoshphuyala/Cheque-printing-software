@@ -233,7 +233,7 @@
 <body>
     <div class="container">
         <h1 class="text-center mb-2">Cheque Printer</h1>
-        <p class="text-center small-note mb-4">Records are stored locally in this browser only. Verify cheque alignment with a test print before using real cheque leaves.</p>
+        <p class="text-center small-note mb-4">Records are stored locally in this browser only. Verify cheque alignment with a test print before using real cheque leaves. In the print dialog, turn off <strong>Headers and footers</strong>, set margins to <strong>None</strong>, and use scale <strong>100%</strong> to avoid browser timestamp/URL marks.</p>
 
         <!-- Cheque Form -->
         <div class="card p-4">
@@ -271,8 +271,37 @@
 
                 <div class="row">
                     <div class="col-md-6 mb-3">
-                        <label for="date" class="form-label">Date (AD) <span class="text-danger">*</span></label>
-                        <input type="date" class="form-control" id="date" required>
+                        <label class="form-label">Date <span class="text-danger">*</span></label>
+                        <div class="d-flex gap-3 align-items-center mb-2">
+                            <div class="form-check form-check-inline mb-0">
+                                <input class="form-check-input" type="radio" name="dateMode" id="dateModeAD" value="AD" checked>
+                                <label class="form-check-label" for="dateModeAD">AD</label>
+                            </div>
+                            <div class="form-check form-check-inline mb-0">
+                                <input class="form-check-input" type="radio" name="dateMode" id="dateModeBS" value="BS">
+                                <label class="form-check-label" for="dateModeBS">BS</label>
+                            </div>
+                        </div>
+                        <div id="adDateGroup">
+                            <input type="date" class="form-control" id="date">
+                        </div>
+                        <div id="bsDateGroup" style="display:none;">
+                            <div class="row g-2">
+                                <div class="col-4">
+                                    <label class="form-label small mb-1" for="bsYear">Year</label>
+                                    <select class="form-select" id="bsYear"></select>
+                                </div>
+                                <div class="col-4">
+                                    <label class="form-label small mb-1" for="bsMonth">Month</label>
+                                    <select class="form-select" id="bsMonth"></select>
+                                </div>
+                                <div class="col-4">
+                                    <label class="form-label small mb-1" for="bsDay">Day</label>
+                                    <select class="form-select" id="bsDay"></select>
+                                </div>
+                            </div>
+                            <div class="form-text" id="bsDateHint"></div>
+                        </div>
                     </div>
                     <div class="col-md-6 mb-3">
                         <label for="chequeType" class="form-label">Cheque Type</label>
@@ -328,7 +357,7 @@
                             <th scope="col">Bank</th>
                             <th scope="col">Payee</th>
                             <th scope="col">Amount</th>
-                            <th scope="col">Date (DD-MM-YYYY)</th>
+                            <th scope="col">Date</th>
                             <th scope="col">Type</th>
                             <th scope="col">Actions</th>
                         </tr>
@@ -336,7 +365,7 @@
                     <tbody id="chequeTableBody"></tbody>
                 </table>
             </div>
-            <p class="small-note mb-0">Tip: use "Print Selected Cheques" to print multiple cheques in one print job. Use "A/c Payee" to add a crossing mark on the printed cheque.</p>
+            <p class="small-note mb-0">Tip: use "Print Selected Cheques" to print multiple cheques in one print job. Use "A/c Payee" to add a crossing mark on the printed cheque. For clean printing (no browser date/URL), disable "Headers and footers" in the print dialog.</p>
         </div>
 
         <!-- Layout Settings -->
@@ -451,6 +480,7 @@
          Must be outside .container because print CSS hides .container. -->
     <div id="printableArea" class="cheque-print-root" aria-hidden="true"></div>
 
+    <script src="bs-calendar.js"></script>
     <script src="app.js"></script>
 </body>
 </html>
