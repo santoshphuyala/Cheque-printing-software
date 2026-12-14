@@ -445,9 +445,11 @@
             </details>
         </div>
 
-        <!-- Printable Cheque Area (populated at print time) -->
-        <div id="printableArea" class="cheque-print-root" aria-hidden="true"></div>
     </div>
+
+    <!-- Printable Cheque Area (populated at print time).
+         Must be outside .container because print CSS hides .container. -->
+    <div id="printableArea" class="cheque-print-root" aria-hidden="true"></div>
 
     <script src="app.js"></script>
 </body>
