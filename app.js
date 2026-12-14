@@ -730,6 +730,12 @@
         printableArea.appendChild(buildChequePrintElement(cheque));
       });
 
+      // Defensive: print CSS hides .container; ensure the print area is not inside it.
+      const appContainer = document.querySelector('.container');
+      if (appContainer && appContainer.contains(printableArea)) {
+        appContainer.insertAdjacentElement('afterend', printableArea);
+      }
+
       // Use the first selected cheque's configured page size for @page.
       // (If printing cheques from banks with different sizes, print them separately.)
       const firstCheque = valid[0].cheque;
