@@ -1,5 +1,5 @@
 /**
- * Cheque Printing Software - core logic + UI wiring.
+ * Cheque Printer - core logic + UI wiring.
  * Works as a browser script (window.ChequeApp) and as a Node module (for tests).
  */
 (function (root, factory) {
@@ -183,7 +183,10 @@
   // ---------------------------
   // Default layout (inches)
   // ---------------------------
+  // Default cheque page size: 8.5in x 3.5in (common bank cheque size).
+  // Adjust per-bank in Layout Settings if your cheque leaf differs.
   const DEFAULT_LAYOUT = {
+    page: { width: 8.5, height: 3.5 },
     date: { top: 0.5, right: 0.5, left: null, width: 2.0, fontSize: 14, align: 'right' },
     payee: { top: 1.2, left: 0.9, right: null, width: 6.0, fontSize: 14, align: 'left' },
     amountWords: { top: 1.7, left: 0.9, right: null, width: 5.2, fontSize: 13, align: 'left' },
@@ -202,6 +205,16 @@
       }
     });
     return base;
+  }
+
+  function getPageSize(layouts, bankName) {
+    const layout = getLayout(layouts, bankName);
+    const w = Number(layout.page && layout.page.width);
+    const h = Number(layout.page && layout.page.height);
+    return {
+      width: Number.isFinite(w) && w > 0 ? w : DEFAULT_LAYOUT.page.width,
+      height: Number.isFinite(h) && h > 0 ? h : DEFAULT_LAYOUT.page.height,
+    };
   }
 
   function applyLayoutToElement(el, layout) {
@@ -639,12 +652,17 @@
 
     function buildChequePrintElement(cheque) {
       const layout = getLayout(state.layouts, cheque.bankName);
+      const pageSize = getPageSize(state.layouts, cheque.bankName);
 
       const page = document.createElement('div');
       page.className = 'cheque-page';
+      page.style.width = pageSize.width + 'in';
+      page.style.height = pageSize.height + 'in';
 
       const chequeEl = document.createElement('div');
       chequeEl.className = 'cheque';
+      chequeEl.style.width = pageSize.width + 'in';
+      chequeEl.style.height = pageSize.height + 'in';
 
       // A/C Payee marker
       if (cheque.chequeType === 'A/c Payee') {
@@ -712,6 +730,11 @@
         printableArea.appendChild(buildChequePrintElement(cheque));
       });
 
+      // Use the first selected cheque's configured page size for @page.
+      // (If printing cheques from banks with different sizes, print them separately.)
+      const firstCheque = valid[0].cheque;
+      const pageSize = getPageSize(state.layouts, firstCheque.bankName);
+
       printableArea.classList.add('is-printing');
       document.body.classList.add('printing-cheques');
 
@@ -720,7 +743,7 @@
       if (existingPageStyle) existingPageStyle.remove();
       const pageStyle = document.createElement('style');
       pageStyle.id = 'cheque-print-page-style';
-      pageStyle.textContent = '@media print { @page { size: 8.5in 3.5in; margin: 0; } }';
+      pageStyle.textContent = '@media print { @page { size: ' + pageSize.width + 'in ' + pageSize.height + 'in; margin: 0; } body { margin: 0 !important; padding: 0 !important; } }';
       document.head.appendChild(pageStyle);
 
       pendingPrintCleanup = function () {
@@ -796,9 +819,6 @@
       const doc = new jsPDF();
       doc.setFontSize(16);
       doc.text('Cheque Records', 14, 14);
-      doc.setFontSize(10);
-      doc.text('Generated: ' + new Date().toLocaleString(), 14, 22);
-      doc.text('Concept and Design by Santosh Phuyal', 14, 28);
 
       const tableData = state.cheques.map((cheque, index) => [
         index + 1,
@@ -816,7 +836,7 @@
       }
 
       doc.autoTable({
-        startY: 34,
+        startY: 22,
         head: [['#', 'Bank', 'Payee', 'Amount', 'Date', 'Type', 'Cheque No']],
         body: tableData,
         theme: 'grid',
@@ -923,6 +943,17 @@
         const alignEl = document.getElementById('layout_' + field + '_align');
         if (alignEl) layout[field].align = alignEl.value;
       });
+
+      // Page size (cheque leaf size)
+      const pageWidthEl = document.getElementById('layout_page_width');
+      const pageHeightEl = document.getElementById('layout_page_height');
+      layout.page = {
+        width: pageWidthEl && pageWidthEl.value.trim() !== '' ? Number(pageWidthEl.value) : DEFAULT_LAYOUT.page.width,
+        height: pageHeightEl && pageHeightEl.value.trim() !== '' ? Number(pageHeightEl.value) : DEFAULT_LAYOUT.page.height,
+      };
+      if (!Number.isFinite(layout.page.width) || layout.page.width <= 0) layout.page.width = DEFAULT_LAYOUT.page.width;
+      if (!Number.isFinite(layout.page.height) || layout.page.height <= 0) layout.page.height = DEFAULT_LAYOUT.page.height;
+
       return layout;
     }
 
@@ -940,6 +971,11 @@
         const alignEl = document.getElementById('layout_' + field + '_align');
         if (alignEl && source[field]) alignEl.value = source[field].align || 'left';
       });
+
+      const pageWidthEl = document.getElementById('layout_page_width');
+      const pageHeightEl = document.getElementById('layout_page_height');
+      if (pageWidthEl) pageWidthEl.value = String((source.page && source.page.width) || DEFAULT_LAYOUT.page.width);
+      if (pageHeightEl) pageHeightEl.value = String((source.page && source.page.height) || DEFAULT_LAYOUT.page.height);
     }
 
     if (layoutBankSelect) {
@@ -1006,6 +1042,7 @@
     escapeHtml,
     sanitizeForCell,
     getLayout,
+    getPageSize,
     DEFAULT_LAYOUT,
     STORAGE_KEY,
   };

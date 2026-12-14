@@ -1,6 +1,6 @@
-# Cheque Printing Software (Nepali Banks)
+# Cheque Printer
 
-A small, browser-based cheque printing helper for Nepali bank cheque leaves. It lets you record cheque details, calculate amount-in-words (Indian/Nepali numbering system), print a cheque overlay, and export records to PDF/Excel.
+A small, browser-based cheque printing helper. It lets you record cheque details, calculate amount-in-words (Indian/Nepali numbering system), print a cheque overlay, and export records to PDF/Excel.
 
 > **Status:** client-side prototype (no backend). Data is stored in your browser's `localStorage`.
 
