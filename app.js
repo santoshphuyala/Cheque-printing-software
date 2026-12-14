@@ -15,10 +15,16 @@
   // Pure helpers (testable)
   // ---------------------------
 
+  const MAX_AMOUNT = 999999999999.99;
+
   function roundMoney(value) {
     const n = Number(value);
     if (!Number.isFinite(n)) return NaN;
-    return Math.round((n + Number.EPSILON) * 100) / 100;
+    const abs = Math.abs(n);
+    if (abs >= 1e15) return n;
+    // Shift via exponent notation to avoid binary float errors (e.g. 10.075 * 100 = 1007.4999...).
+    const rounded = Number(Math.round(Number(abs + 'e2')) + 'e-2');
+    return n < 0 ? -rounded : rounded;
   }
 
   function formatAmount(value) {
@@ -29,7 +35,7 @@
 
   function isValidAmount(value) {
     const n = roundMoney(value);
-    return Number.isFinite(n) && n > 0;
+    return Number.isFinite(n) && n > 0 && n <= MAX_AMOUNT;
   }
 
   function below100(n) {
@@ -58,20 +64,7 @@
    * Grouping: Crore, Lakh, Thousand, Hundred (last 3 digits, then groups of 2).
    * Returns '' for invalid/negative input.
    */
-  function numberToWords(num) {
-    const n = Number(num);
-    if (!Number.isFinite(n) || n < 0) return '';
-    const rounded = Math.round((n + Number.EPSILON) * 100) / 100;
-    const fixed = rounded.toFixed(2);
-    const parts = fixed.split('.');
-    let integer = parseInt(parts[0], 10);
-    const decimal = parts[1];
-
-    const rupeeLabel = integer === 1 ? 'Rupee' : 'Rupees';
-
-    if (integer === 0 && decimal === '00') return 'Zero Rupees Only';
-    if (integer === 0) return 'Zero Rupees and ' + decimal + '/100 Only';
-
+  function integerToIndianWords(integer) {
     const words = [];
     const crore = Math.floor(integer / 10000000);
     integer = integer % 10000000;
@@ -81,12 +74,30 @@
     integer = integer % 1000;
     const hundredRest = integer; // 0-999
 
-    if (crore > 0) words.push(below1000(crore) + ' Crore');
+    // Crore can exceed 999 (e.g. 1000 Crore), so convert it recursively.
+    if (crore > 0) words.push(integerToIndianWords(crore) + ' Crore');
     if (lakh > 0) words.push(below100(lakh) + ' Lakh');
     if (thousand > 0) words.push(below100(thousand) + ' Thousand');
     if (hundredRest > 0) words.push(below1000(hundredRest));
+    return words.join(' ').trim();
+  }
 
-    return words.join(' ').trim() + ' ' + rupeeLabel + ' and ' + decimal + '/100 Only';
+  function numberToWords(num) {
+    const n = Number(num);
+    if (!Number.isFinite(n) || n < 0) return '';
+    const rounded = roundMoney(n);
+    if (rounded > Number.MAX_SAFE_INTEGER / 100) return '';
+    const fixed = rounded.toFixed(2);
+    const parts = fixed.split('.');
+    const integer = parseInt(parts[0], 10);
+    const decimal = parts[1];
+
+    const rupeeLabel = integer === 1 ? 'Rupee' : 'Rupees';
+
+    if (integer === 0 && decimal === '00') return 'Zero Rupees Only';
+    if (integer === 0) return 'Zero Rupees and ' + decimal + '/100 Only';
+
+    return integerToIndianWords(integer) + ' ' + rupeeLabel + ' and ' + decimal + '/100 Only';
   }
 
   function normalizeCheque(raw) {
@@ -107,7 +118,7 @@
     const errors = [];
     if (!cheque.bankName) errors.push('Bank name is required.');
     if (!cheque.payee) errors.push('Payee name is required.');
-    if (!isValidAmount(cheque.amount)) errors.push('Amount must be a number greater than 0.');
+    if (!isValidAmount(cheque.amount)) errors.push('Amount must be a number greater than 0 and at most ' + formatAmount(MAX_AMOUNT) + '.');
     if (!cheque.date) errors.push('Date is required.');
     if (!cheque.chequeType) errors.push('Cheque type is required.');
     return { ok: errors.length === 0, errors };
@@ -653,7 +664,7 @@
       // Keep BS selectors in sync with today's date for convenience.
       const today = new Date();
       const todayIso = today.getFullYear() + '-' + String(today.getMonth() + 1).padStart(2, '0') + '-' + String(today.getDate()).padStart(2, '0');
-      if (dateInput) dateInput.value = '';
+      if (dateInput) dateInput.value = todayIso;
       if (adIsoToBs(todayIso)) {
         setBsFromAdIso(todayIso);
       }
@@ -763,10 +774,11 @@
       state.cheques.splice(index, 1);
 
       // Fix editIndex after deletion
+      let deletedWhileEditing = false;
       if (editIndex !== null) {
         if (editIndex === index) {
           resetForm();
-          setStatus('The cheque being edited was deleted.', 'info');
+          deletedWhileEditing = true;
         } else if (editIndex > index) {
           editIndex -= 1;
           formTitle.textContent = 'Edit Cheque #' + (editIndex + 1);
@@ -776,7 +788,9 @@
       persist();
       updateBankDropdown();
       renderCheques();
-      setStatus('Cheque deleted. Bank balance restored.', 'success');
+      setStatus(deletedWhileEditing
+        ? 'The cheque being edited was deleted. Bank balance restored.'
+        : 'Cheque deleted. Bank balance restored.', 'success');
     }
 
     function getFormCheque() {
@@ -871,8 +885,11 @@
         } else if (cheque.bankName !== oldCheque.bankName && openingBalanceRaw !== '' && Number.isFinite(openingBalance)) {
           // Editing to a different existing bank: allow the balance field to correct that bank.
           baseBalances[cheque.bankName] = openingBalance;
+        } else if (cheque.bankName === oldCheque.bankName && openingBalanceRaw !== '' && Number.isFinite(openingBalance)) {
+          // Same-bank edit: the field shows the available balance (stored balance + original amount),
+          // so convert it back to a stored balance before restore+deduct.
+          baseBalances[cheque.bankName] = roundMoney(openingBalance - roundMoney(oldCheque.amount));
         }
-        // Same-bank edit: do NOT override balance from the field; restore+deduct computes correctly.
 
         const availableForNew = (oldCheque.bankName === cheque.bankName)
           ? roundMoney((baseBalances[oldCheque.bankName] || 0) + roundMoney(oldCheque.amount))
@@ -1298,6 +1315,7 @@
     formatAmount,
     isValidAmount,
     numberToWords,
+    MAX_AMOUNT,
     normalizeCheque,
     validateCheque,
     computeBalancesAfterAdd,

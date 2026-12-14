@@ -5,6 +5,7 @@ require('./bs-calendar.js');
 
 const {
   numberToWords,
+  MAX_AMOUNT,
   formatAmount,
   isValidAmount,
   normalizeCheque,
@@ -45,6 +46,15 @@ test('numberToWords uses Indian/Nepali grouping', () => {
   assert.equal(numberToWords(1.5), 'One Rupee and 50/100 Only');
 });
 
+test('numberToWords handles 1000 Crore and above', () => {
+  assert.equal(numberToWords(10000000000), 'One Thousand Crore Rupees and 00/100 Only');
+  assert.equal(
+    numberToWords(123456789012),
+    'Twelve Thousand Three Hundred Forty Five Crore Sixty Seven Lakh Eighty Nine Thousand Twelve Rupees and 00/100 Only'
+  );
+  assert.equal(numberToWords(1e21), '');
+});
+
 test('numberToWords rejects invalid/negative values', () => {
   assert.equal(numberToWords(-50), '');
   assert.equal(numberToWords(NaN), '');
@@ -59,6 +69,8 @@ test('formatAmount and isValidAmount', () => {
   assert.equal(isValidAmount(-1), false);
   assert.equal(isValidAmount('0.01'), true);
   assert.equal(isValidAmount('abc'), false);
+  assert.equal(isValidAmount(MAX_AMOUNT), true);
+  assert.equal(isValidAmount(MAX_AMOUNT + 1), false);
 });
 
 test('normalizeCheque trims and formats', () => {
@@ -132,6 +144,11 @@ test('sanitizeForCell prevents spreadsheet formula injection', () => {
 test('roundMoney rounds to 2 decimals', () => {
   assert.equal(roundMoney(1.005), 1.01);
   assert.equal(roundMoney('5000.50'), 5000.5);
+  assert.equal(roundMoney(10.075), 10.08);
+  assert.equal(roundMoney(1.255), 1.26);
+  assert.equal(roundMoney(-1.005), -1.01);
+  assert.equal(formatAmount(10.075), '10.08');
+  assert.equal(numberToWords(10.075), 'Ten Rupees and 08/100 Only');
   assert.equal(Number.isNaN(roundMoney('x')), true);
 });
 
@@ -148,7 +165,7 @@ test('getLayout preserves default page size and merges field overrides', () => {
   const layout = getLayout({ __default__: { date: { top: 1.1 }, page: { width: 8.0, height: 3.4 } } }, null);
   assert.equal(layout.date.top, 1.1);
   assert.equal(layout.date.left, null);
-  assert.equal(layout.date.right, 0.5);
+  assert.equal(layout.date.right, DEFAULT_LAYOUT.date.right);
   assert.deepEqual(layout.page, { width: 8.0, height: 3.4 });
 });
 
