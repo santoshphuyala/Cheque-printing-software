@@ -1,6 +1,8 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
+require('./bs-calendar.js');
+
 const {
   numberToWords,
   formatAmount,
@@ -11,6 +13,10 @@ const {
   computeBalancesAfterEdit,
   computeBalancesAfterDelete,
   formatDateDisplay,
+  formatChequeDate,
+  adIsoToBs,
+  bsToAdIso,
+  formatBsDate,
   sanitizeForCell,
   roundMoney,
   getLayout,
@@ -144,4 +150,42 @@ test('getLayout preserves default page size and merges field overrides', () => {
   assert.equal(layout.date.left, null);
   assert.equal(layout.date.right, 0.5);
   assert.deepEqual(layout.page, { width: 8.0, height: 3.4 });
+});
+
+test('adIsoToBs converts known AD dates to BS', () => {
+  assert.deepEqual(adIsoToBs('1943-04-14'), { y: 2000, m: 1, d: 1 });
+  assert.deepEqual(adIsoToBs('2024-04-13'), { y: 2081, m: 1, d: 1 });
+  assert.deepEqual(adIsoToBs('2026-12-14'), { y: 2083, m: 8, d: 28 });
+  assert.equal(adIsoToBs('1900-01-01'), null);
+  assert.equal(adIsoToBs('not-a-date'), null);
+});
+
+test('bsToAdIso converts BS dates to AD ISO and round-trips', () => {
+  assert.equal(bsToAdIso(2000, 1, 1), '1943-04-14');
+  assert.equal(bsToAdIso(2081, 1, 1), '2024-04-13');
+  assert.equal(bsToAdIso(2083, 8, 28), '2026-12-14');
+  // round trip
+  const bs = adIsoToBs('2025-05-15');
+  assert.ok(bs);
+  assert.equal(bsToAdIso(bs.y, bs.m, bs.d), '2025-05-15');
+  // invalid
+  assert.equal(bsToAdIso(2081, 13, 1), null);
+  assert.equal(bsToAdIso(2081, 1, 32), null);
+});
+
+test('formatBsDate and formatChequeDate respect AD/BS mode', () => {
+  assert.equal(formatBsDate({ y: 2083, m: 8, d: 28 }), '28-08-2083');
+  assert.equal(formatChequeDate('2026-12-14', 'AD'), '14-12-2026');
+  assert.equal(formatChequeDate('2026-12-14', 'BS'), '28-08-2083');
+  // fallback to AD display when BS conversion unavailable
+  assert.equal(formatChequeDate('1800-01-01', 'BS'), '01-01-1800');
+});
+
+test('normalizeCheque includes dateMode with AD default', () => {
+  const a = normalizeCheque({ bankName: 'Nabil', payee: 'Ram', amount: '100', date: '2026-12-14', chequeType: 'Bearer' });
+  assert.equal(a.dateMode, 'AD');
+  const b = normalizeCheque({ bankName: 'Nabil', payee: 'Ram', amount: '100', date: '2026-12-14', dateMode: 'BS', chequeType: 'Bearer' });
+  assert.equal(b.dateMode, 'BS');
+  const c = normalizeCheque({ bankName: 'Nabil', payee: 'Ram', amount: '100', date: '2026-12-14', dateMode: 'INVALID', chequeType: 'Bearer' });
+  assert.equal(c.dateMode, 'AD');
 });

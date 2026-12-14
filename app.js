@@ -95,6 +95,7 @@
       payee: String((raw && raw.payee) || '').trim(),
       amount: formatAmount(raw && raw.amount),
       date: String((raw && raw.date) || '').trim(),
+      dateMode: (raw && raw.dateMode === 'BS') ? 'BS' : 'AD',
       chequeType: String((raw && raw.chequeType) || 'Bearer').trim() || 'Bearer',
       ifsc: String((raw && raw.ifsc) || '').trim(),
       accountNo: String((raw && raw.accountNo) || '').trim(),
@@ -153,6 +154,59 @@
     if (!Object.prototype.hasOwnProperty.call(next, bank)) next[bank] = 0;
     next[bank] = roundMoney((next[bank] || 0) + amt);
     return next;
+  }
+
+  const BS_MONTHS = ['Baisakh', 'Jestha', 'Ashadh', 'Shrawan', 'Bhadra', 'Ashwin', 'Kartik', 'Mangsir', 'Poush', 'Magh', 'Falgun', 'Chaitra'];
+
+  function getBsCalendar() {
+    const g = typeof globalThis !== 'undefined' ? globalThis : {};
+    if (typeof g.ad2bsCal === 'function' && typeof g.bsCal2ad === 'function' && typeof g.bsCalLens === 'function') {
+      return {
+        ad2bsCal: g.ad2bsCal,
+        bsCal2ad: g.bsCal2ad,
+        bsCalLens: g.bsCalLens,
+        y0: Number(g.BS_CAL_Y0) || 2000,
+        y1: Number(g.BS_CAL_Y1) || 2199,
+      };
+    }
+    return null;
+  }
+
+  function adIsoToBs(adIso) {
+    const cal = getBsCalendar();
+    if (!cal || typeof adIso !== 'string') return null;
+    const m = adIso.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (!m) return null;
+    const ts = Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+    return cal.ad2bsCal(ts);
+  }
+
+  function bsToAdIso(y, m, d) {
+    const cal = getBsCalendar();
+    if (!cal) return null;
+    const ts = cal.bsCal2ad(Number(y), Number(m), Number(d));
+    if (ts === null || ts === undefined) return null;
+    const dt = new Date(ts);
+    const yy = dt.getUTCFullYear();
+    const mm = String(dt.getUTCMonth() + 1).padStart(2, '0');
+    const dd = String(dt.getUTCDate()).padStart(2, '0');
+    return `${yy}-${mm}-${dd}`;
+  }
+
+  function formatBsDate(bs) {
+    if (!bs) return '';
+    const dd = String(bs.d).padStart(2, '0');
+    const mm = String(bs.m).padStart(2, '0');
+    const yy = String(bs.y);
+    return `${dd}-${mm}-${yy}`;
+  }
+
+  function formatChequeDate(isoDate, dateMode) {
+    if (dateMode === 'BS') {
+      const bs = adIsoToBs(isoDate);
+      if (bs) return formatBsDate(bs);
+    }
+    return formatDateDisplay(isoDate);
   }
 
   function formatDateDisplay(isoDate) {
@@ -319,6 +373,14 @@
     const submitBtn = document.getElementById('submitBtn');
     const cancelEditBtn = document.getElementById('cancelEditBtn');
     const statusEl = document.getElementById('statusMessage');
+    const dateModeAD = document.getElementById('dateModeAD');
+    const dateModeBS = document.getElementById('dateModeBS');
+    const adDateGroup = document.getElementById('adDateGroup');
+    const bsDateGroup = document.getElementById('bsDateGroup');
+    const bsYearSelect = document.getElementById('bsYear');
+    const bsMonthSelect = document.getElementById('bsMonth');
+    const bsDaySelect = document.getElementById('bsDay');
+    const bsDateHint = document.getElementById('bsDateHint');
 
     if (!form || !tbody || !printableArea) return;
 
@@ -341,6 +403,124 @@
       const names = new Set(Object.keys(state.bankBalances || {}));
       state.cheques.forEach((c) => { if (c.bankName) names.add(c.bankName); });
       return Array.from(names).sort((a, b) => a.localeCompare(b));
+    }
+
+    function getSelectedDateMode() {
+      return (dateModeBS && dateModeBS.checked) ? 'BS' : 'AD';
+    }
+
+    function setDateMode(mode) {
+      const isBs = mode === 'BS';
+      if (dateModeAD) dateModeAD.checked = !isBs;
+      if (dateModeBS) dateModeBS.checked = isBs;
+      if (adDateGroup) adDateGroup.style.display = isBs ? 'none' : 'block';
+      if (bsDateGroup) bsDateGroup.style.display = isBs ? 'block' : 'none';
+    }
+
+    function populateBsYearMonth() {
+      if (!bsYearSelect || !bsMonthSelect) return;
+      const cal = getBsCalendar();
+      const y0 = cal ? cal.y0 : 2000;
+      const y1 = cal ? cal.y1 : 2199;
+      bsYearSelect.innerHTML = '';
+      for (let y = y0; y <= y1; y++) {
+        const opt = document.createElement('option');
+        opt.value = String(y);
+        opt.textContent = String(y);
+        bsYearSelect.appendChild(opt);
+      }
+      bsMonthSelect.innerHTML = '';
+      for (let m = 1; m <= 12; m++) {
+        const opt = document.createElement('option');
+        opt.value = String(m);
+        opt.textContent = String(m).padStart(2, '0') + ' - ' + BS_MONTHS[m - 1];
+        bsMonthSelect.appendChild(opt);
+      }
+    }
+
+    function getBsDaysInMonth(y, m) {
+      const cal = getBsCalendar();
+      if (cal && typeof cal.bsCalLens === 'function') {
+        const lens = cal.bsCalLens(Number(y));
+        if (lens && lens[m - 1]) return lens[m - 1];
+      }
+      return 32;
+    }
+
+    function populateBsDays(preferredDay) {
+      if (!bsDaySelect || !bsYearSelect || !bsMonthSelect) return;
+      const y = Number(bsYearSelect.value);
+      const m = Number(bsMonthSelect.value);
+      const days = getBsDaysInMonth(y, m);
+      const prev = preferredDay != null ? Number(preferredDay) : Number(bsDaySelect.value);
+      bsDaySelect.innerHTML = '';
+      for (let d = 1; d <= days; d++) {
+        const opt = document.createElement('option');
+        opt.value = String(d);
+        opt.textContent = String(d).padStart(2, '0');
+        bsDaySelect.appendChild(opt);
+      }
+      const target = (prev >= 1 && prev <= days) ? prev : 1;
+      bsDaySelect.value = String(target);
+    }
+
+    function syncBsHint() {
+      if (!bsDateHint) return;
+      const y = Number(bsYearSelect && bsYearSelect.value);
+      const m = Number(bsMonthSelect && bsMonthSelect.value);
+      const d = Number(bsDaySelect && bsDaySelect.value);
+      const ad = bsToAdIso(y, m, d);
+      if (ad) {
+        bsDateHint.textContent = 'AD equivalent: ' + formatDateDisplay(ad) + ' (' + ad + ')';
+      } else {
+        bsDateHint.textContent = 'Select a valid BS date (calendar data covers 2000-2199 BS).';
+      }
+    }
+
+    function setBsFromAdIso(adIso) {
+      const bs = adIsoToBs(adIso);
+      if (bs && bsYearSelect && bsMonthSelect && bsDaySelect) {
+        bsYearSelect.value = String(bs.y);
+        bsMonthSelect.value = String(bs.m);
+        populateBsDays(bs.d);
+        bsDaySelect.value = String(bs.d);
+        syncBsHint();
+        return true;
+      }
+      return false;
+    }
+
+    function setAdFromBs() {
+      const y = Number(bsYearSelect && bsYearSelect.value);
+      const m = Number(bsMonthSelect && bsMonthSelect.value);
+      const d = Number(bsDaySelect && bsDaySelect.value);
+      const ad = bsToAdIso(y, m, d);
+      if (ad && dateInput) {
+        dateInput.value = ad;
+        return ad;
+      }
+      return '';
+    }
+
+    function setFormDate(isoDate, mode) {
+      const safeMode = mode === 'BS' ? 'BS' : 'AD';
+      if (safeMode === 'BS') {
+        const ok = setBsFromAdIso(isoDate);
+        if (ok) {
+          setDateMode('BS');
+          return;
+        }
+        // fallback to AD if conversion fails
+      }
+      if (dateInput) dateInput.value = isoDate || '';
+      setDateMode('AD');
+    }
+
+    function readCanonicalDateFromForm() {
+      if (getSelectedDateMode() === 'BS') {
+        return setAdFromBs() || '';
+      }
+      return dateInput ? dateInput.value : '';
     }
 
     function updateBankDropdown() {
@@ -408,6 +588,55 @@
       showBankBalanceForSelection();
     });
 
+    // Date mode (AD/BS)
+    populateBsYearMonth();
+    populateBsDays(1);
+    // Pre-fill BS selectors to today's BS date (if convertible) for smoother toggling.
+    (function initBsDefault() {
+      const today = new Date();
+      const todayIso = today.getFullYear() + '-' + String(today.getMonth() + 1).padStart(2, '0') + '-' + String(today.getDate()).padStart(2, '0');
+      if (adIsoToBs(todayIso)) {
+        setBsFromAdIso(todayIso);
+      } else {
+        if (bsYearSelect) bsYearSelect.value = '2081';
+        if (bsMonthSelect) bsMonthSelect.value = '1';
+        populateBsDays(1);
+      }
+      if (dateInput && !dateInput.value) dateInput.value = todayIso;
+      setDateMode('AD');
+      syncBsHint();
+    })();
+
+    function onDateModeChange(mode) {
+      if (mode === 'BS') {
+        const ad = dateInput ? dateInput.value : '';
+        const ok = setBsFromAdIso(ad);
+        if (!ok) {
+          // fallback to today's BS date
+          const today = new Date();
+          const todayIso = today.getFullYear() + '-' + String(today.getMonth() + 1).padStart(2, '0') + '-' + String(today.getDate()).padStart(2, '0');
+          if (!setBsFromAdIso(todayIso)) {
+            if (bsYearSelect) bsYearSelect.value = '2081';
+            if (bsMonthSelect) bsMonthSelect.value = '1';
+            populateBsDays(1);
+            syncBsHint();
+          }
+        }
+        setDateMode('BS');
+        syncBsHint();
+      } else {
+        setAdFromBs();
+        setDateMode('AD');
+      }
+    }
+
+    if (dateModeAD) dateModeAD.addEventListener('change', function () { if (dateModeAD.checked) onDateModeChange('AD'); });
+    if (dateModeBS) dateModeBS.addEventListener('change', function () { if (dateModeBS.checked) onDateModeChange('BS'); });
+
+    if (bsYearSelect) bsYearSelect.addEventListener('change', function () { populateBsDays(); syncBsHint(); });
+    if (bsMonthSelect) bsMonthSelect.addEventListener('change', function () { populateBsDays(); syncBsHint(); });
+    if (bsDaySelect) bsDaySelect.addEventListener('change', function () { syncBsHint(); });
+
     function resetForm() {
       form.reset();
       editIndex = null;
@@ -419,6 +648,15 @@
       bankBalanceInput.value = '';
       bankBalanceInput.disabled = false;
       bankBalanceHint.textContent = '';
+      setDateMode('AD');
+      // Keep BS selectors in sync with today's date for convenience.
+      const today = new Date();
+      const todayIso = today.getFullYear() + '-' + String(today.getMonth() + 1).padStart(2, '0') + '-' + String(today.getDate()).padStart(2, '0');
+      if (dateInput) dateInput.value = '';
+      if (adIsoToBs(todayIso)) {
+        setBsFromAdIso(todayIso);
+      }
+      syncBsHint();
       updateBankDropdown();
       refreshLayoutBankOptions();
     }
@@ -432,7 +670,7 @@
       bankSelect.value = cheque.bankName;
       payeeInput.value = cheque.payee;
       amountInput.value = cheque.amount;
-      dateInput.value = cheque.date;
+      setFormDate(cheque.date, cheque.dateMode);
       chequeTypeInput.value = cheque.chequeType;
       ifscInput.value = cheque.ifsc;
       accountNoInput.value = cheque.accountNo;
@@ -475,7 +713,7 @@
           cheque.bankName,
           cheque.payee,
           'NPR ' + formatAmount(cheque.amount),
-          formatDateDisplay(cheque.date),
+          formatChequeDate(cheque.date, cheque.dateMode) + (cheque.dateMode === 'BS' ? ' (BS)' : ' (AD)'),
           cheque.chequeType,
         ];
         values.forEach((v) => {
@@ -544,11 +782,14 @@
       const typedBank = bankNameInput.value.trim();
       const selectedBank = bankSelect.value;
       const bankName = typedBank || selectedBank;
+      const dateMode = getSelectedDateMode();
+      const date = readCanonicalDateFromForm();
       return normalizeCheque({
         bankName,
         payee: payeeInput.value,
         amount: amountInput.value,
-        date: dateInput.value,
+        date,
+        dateMode,
         chequeType: chequeTypeInput.value,
         ifsc: ifscInput.value,
         accountNo: accountNoInput.value,
@@ -562,12 +803,20 @@
       const cheque = getFormCheque();
       const validation = validateCheque(cheque);
       if (!validation.ok) {
+        // Make BS date error clearer
+        if (!cheque.date && cheque.dateMode === 'BS') {
+          const idx = validation.errors.indexOf('Date is required.');
+          if (idx !== -1) validation.errors[idx] = 'A valid BS date is required (check year/month/day).';
+        }
         setStatus(validation.errors.join(' '), 'error');
         // focus first invalid field
         if (!cheque.bankName) bankNameInput.focus();
         else if (!cheque.payee) payeeInput.focus();
         else if (!isValidAmount(cheque.amount)) amountInput.focus();
-        else if (!cheque.date) dateInput.focus();
+        else if (!cheque.date) {
+          if (cheque.dateMode === 'BS' && bsYearSelect) bsYearSelect.focus();
+          else if (dateInput) dateInput.focus();
+        }
         return;
       }
 
@@ -675,7 +924,7 @@
 
       const dateEl = document.createElement('div');
       dateEl.className = 'cheque-field cheque-date';
-      dateEl.textContent = formatDateDisplay(cheque.date);
+      dateEl.textContent = formatChequeDate(cheque.date, cheque.dateMode);
       applyLayoutToElement(dateEl, layout.date);
       chequeEl.appendChild(dateEl);
 
@@ -709,6 +958,10 @@
       document.body.classList.remove('printing-cheques');
       const pageStyle = document.getElementById('cheque-print-page-style');
       if (pageStyle) pageStyle.remove();
+      if (cleanupAfterPrint._originalTitle != null) {
+        document.title = cleanupAfterPrint._originalTitle;
+        cleanupAfterPrint._originalTitle = null;
+      }
       if (pendingPrintCleanup) {
         window.removeEventListener('afterprint', pendingPrintCleanup);
         pendingPrintCleanup = null;
@@ -743,6 +996,10 @@
 
       printableArea.classList.add('is-printing');
       document.body.classList.add('printing-cheques');
+
+      // Temporarily clear title to reduce browser header/footer text in print dialogs.
+      cleanupAfterPrint._originalTitle = document.title;
+      document.title = ' ';
 
       // Inject @page rule only during cheque printing so normal Ctrl+P is unaffected.
       const existingPageStyle = document.getElementById('cheque-print-page-style');
@@ -803,8 +1060,9 @@
         Payee: cheque.payee,
         'Amount (NPR)': formatAmount(cheque.amount),
         'Amount in Words': numberToWords(cheque.amount),
-        'Date (AD)': cheque.date,
-        'Date (Display)': formatDateDisplay(cheque.date),
+        'Date Mode': cheque.dateMode || 'AD',
+        'Date (AD ISO)': cheque.date,
+        'Date (Display)': formatChequeDate(cheque.date, cheque.dateMode),
         Type: cheque.chequeType,
         IFSC: cheque.ifsc,
         'Account No': cheque.accountNo,
@@ -831,7 +1089,7 @@
         cheque.bankName,
         cheque.payee,
         'NPR ' + formatAmount(cheque.amount),
-        formatDateDisplay(cheque.date),
+        formatChequeDate(cheque.date, cheque.dateMode) + ' (' + (cheque.dateMode || 'AD') + ')',
         cheque.chequeType,
         cheque.chequeNo || '-',
       ]);
@@ -1045,6 +1303,12 @@
     computeBalancesAfterEdit,
     computeBalancesAfterDelete,
     formatDateDisplay,
+    formatChequeDate,
+    adIsoToBs,
+    bsToAdIso,
+    formatBsDate,
+    getBsCalendar,
+    BS_MONTHS,
     escapeHtml,
     sanitizeForCell,
     getLayout,
