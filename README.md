@@ -31,11 +31,13 @@ Cheque layouts vary by bank and cheque stock. Before printing on a real cheque l
 
 1. Open **Print Layout Settings (per bank)**.
 2. Select the layout profile (default or a specific bank).
-3. Adjust cheque page size and field positions/sizes (in inches) for Date, Payee, Amount in Words, Amount, and A/C Payee mark.
-4. Click **Save Layout Profile**.
-5. Do a test print on plain paper and align it against the cheque leaf.
+3. Adjust cheque page size and field positions/sizes (in inches) for Date, Payee, Amount in Words, Amount, and A/C Payee mark. Optional: date format and date box width (one digit centred per box), the line-1 indent, line-2 width and gap of the two amount-in-words lines, the A/C Payee crossing angle, and `**` stars around payee/words/amount. **Load bank preset into the form** fills the form with a built-in bank layout to start from.
+4. Click **Test Print (plain paper)** to print a sample cheque with the field boxes outlined, hold it against a cheque leaf, and adjust until it lines up.
+5. Click **Save Layout Profile**.
 
-Default cheque page size is **7.5 in × 3.5 in (190.5 mm × 88.9 mm)**, per Nepal Rastra Bank cheque standards/specifications. Default field positions are NRB-inspired starting points; cheque layouts vary by bank, so calibrate positions/sizes per layout profile using a plain-paper test print before using real cheque leaves.
+When printing, each cheque uses its own bank's page size, so cheques from different banks can be printed together. Amounts are printed with lakh/crore commas between stars (e.g. `**12,34,567.89**`, or `12,34,567.89/-` with stars off); long payee names shrink to fit on one line (keeping the baseline on the printed line) and amount in words wraps onto the second "Rupees" line.
+
+Default cheque page size is **7.5 in × 3.5 in (190.5 mm × 88.9 mm)**, per Nepal Rastra Bank cheque standards/specifications. Default field positions are measured from printed sample cheques of Nepali banks ([freechequewriter.com Nepal samples](https://freechequewriter.com/download/cheque-writing-printing-software-for-nepal-banks)): the NRB-standard leaf used by Nabil, Global IME, NIC Asia, NMB, Everest, Kumari, Prabhu, Sanima, Siddhartha, Laxmi Sunrise and most other commercial banks has 8 date boxes 0.25 in wide starting 5.375 in from the left edge. Built-in presets cover banks whose leaves differ (Bank of Kathmandu/Prime, Standard Chartered/ADBL, Himalayan, Rastriya Banijya and several co-operatives) and are used automatically when the bank name matches, unless you have saved a profile for that bank or the default profile. Leaves vary by print batch, so always confirm with a plain-paper test print before using real cheque leaves.
 
 ## Data & privacy
 

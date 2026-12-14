@@ -121,8 +121,18 @@
 
         .cheque-field {
             position: absolute;
-            line-height: 1.3;
+            line-height: 1.2;
             color: #111;
+        }
+
+        .cheque-single-line,
+        .cheque-words-line {
+            white-space: nowrap;
+        }
+
+        .cheque-date-box {
+            display: inline-block;
+            text-align: center;
         }
 
         .cheque-date {
@@ -148,7 +158,7 @@
         }
 
         .cheque-amount {
-            top: 1.20in;
+            top: 1.42in;
             right: 0.35in;
             font-size: 14px;
             width: 1.8in;
@@ -157,16 +167,18 @@
 
         .cheque-ac-payee {
             position: absolute;
-            top: 0.35in;
+            top: 0.45in;
             left: 0.4in;
-            font-size: 12px;
-            font-weight: 700;
+            font-size: 11px;
+            font-weight: 600;
             letter-spacing: 1px;
-            border-top: 2px solid #111;
-            border-bottom: 2px solid #111;
-            padding: 2px 8px;
+            white-space: nowrap;
+            border-top: 1.5px solid #111;
+            border-bottom: 1.5px solid #111;
+            padding: 2px 0;
             text-align: center;
-            width: 1.6in;
+            width: 1.25in;
+            transform: rotate(-35deg);
         }
 
         @media (max-width: 576px) {
@@ -226,6 +238,17 @@
                 margin: 0;
                 padding: 0;
                 overflow: hidden;
+            }
+
+            /* Calibration test print: outline the cheque edge and each field box. */
+            body.printing-cheques .cheque-test .cheque {
+                outline: 1px dashed #777;
+                outline-offset: -1px;
+            }
+
+            body.printing-cheques .cheque-test .cheque-field,
+            body.printing-cheques .cheque-test .cheque-ac-payee {
+                outline: 1px dotted #c00;
             }
         }
     </style>
@@ -395,6 +418,22 @@
                 </div>
                 <p class="small-note mb-3">Default: 7.5 in × 3.5 in (190.5 mm × 88.9 mm), per Nepal Rastra Bank cheque standards. Adjust if your cheque leaf differs.</p>
 
+                <div class="row mb-3 align-items-end">
+                    <div class="col-md-8">
+                        <label for="layoutPreset" class="form-label">Load bank preset into the form</label>
+                        <select class="form-select" id="layoutPreset">
+                            <option value="">Choose a bank layout…</option>
+                        </select>
+                    </div>
+                    <div class="col-md-4">
+                        <div class="form-check">
+                            <input class="form-check-input" type="checkbox" id="layout_style_stars" checked>
+                            <label class="form-check-label" for="layout_style_stars">Print ** around payee, words and amount</label>
+                        </div>
+                    </div>
+                </div>
+                <p class="small-note mb-3">Presets are measured from printed sample cheques of Nepali banks. Banks with a matching preset use it automatically unless you have saved a profile for that bank or the default profile.</p>
+
                 <div class="layout-grid">
                     <fieldset class="layout-fieldset">
                         <legend>Date</legend>
@@ -407,6 +446,10 @@
                             <div class="col-6"><label class="form-label" for="layout_date_align">Align</label>
                                 <select class="form-select" id="layout_date_align"><option value="left">Left</option><option value="center">Center</option><option value="right">Right</option></select>
                             </div>
+                            <div class="col-6"><label class="form-label" for="layout_date_format">Format</label>
+                                <select class="form-select" id="layout_date_format"><option value="DD-MM-YYYY">DD-MM-YYYY</option><option value="DD/MM/YYYY">DD/MM/YYYY</option><option value="DDMMYYYY">DDMMYYYY (date boxes)</option></select>
+                            </div>
+                            <div class="col-6"><label class="form-label" for="layout_date_boxWidth">Date box width (in, 0 = none)</label><input class="form-control" id="layout_date_boxWidth" type="number" step="0.005" min="0"></div>
                         </div>
                     </fieldset>
 
@@ -435,6 +478,9 @@
                             <div class="col-6"><label class="form-label" for="layout_amountWords_align">Align</label>
                                 <select class="form-select" id="layout_amountWords_align"><option value="left">Left</option><option value="center">Center</option><option value="right">Right</option></select>
                             </div>
+                            <div class="col-6"><label class="form-label" for="layout_amountWords_lineHeight">Line 2 gap (in)</label><input class="form-control" id="layout_amountWords_lineHeight" type="number" step="0.05" min="0"></div>
+                            <div class="col-6"><label class="form-label" for="layout_amountWords_indent">Line 1 indent (in)</label><input class="form-control" id="layout_amountWords_indent" type="number" step="0.05" min="0"></div>
+                            <div class="col-6"><label class="form-label" for="layout_amountWords_line2Width">Line 2 width (in)</label><input class="form-control" id="layout_amountWords_line2Width" type="number" step="0.05" min="0"></div>
                         </div>
                     </fieldset>
 
@@ -463,12 +509,14 @@
                             <div class="col-6"><label class="form-label" for="layout_acPayee_align">Align</label>
                                 <select class="form-select" id="layout_acPayee_align"><option value="left">Left</option><option value="center">Center</option><option value="right">Right</option></select>
                             </div>
+                            <div class="col-6"><label class="form-label" for="layout_acPayee_rotate">Rotate (deg)</label><input class="form-control" id="layout_acPayee_rotate" type="number" step="1" min="-90" max="90"></div>
                         </div>
                     </fieldset>
                 </div>
 
                 <div class="d-flex flex-wrap gap-2 mt-3">
                     <button type="button" class="btn btn-primary btn-sm" id="saveLayoutBtn">Save Layout Profile</button>
+                    <button type="button" class="btn btn-outline-success btn-sm" id="testPrintLayoutBtn">Test Print (plain paper)</button>
                     <button type="button" class="btn btn-outline-secondary btn-sm" id="resetLayoutBtn">Reset Layout Profile</button>
                 </div>
             </details>

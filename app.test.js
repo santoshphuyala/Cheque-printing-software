@@ -5,6 +5,16 @@ require('./bs-calendar.js');
 
 const {
   numberToWords,
+  MAX_AMOUNT,
+  formatIndianNumber,
+  formatChequeAmount,
+  applyDateFormat,
+  wrapTextLines,
+  fitFontSize,
+  BANK_PRESETS,
+  findBankPreset,
+  topFromBaseline,
+  withStars,
   formatAmount,
   isValidAmount,
   normalizeCheque,
@@ -45,6 +55,15 @@ test('numberToWords uses Indian/Nepali grouping', () => {
   assert.equal(numberToWords(1.5), 'One Rupee and 50/100 Only');
 });
 
+test('numberToWords handles 1000 Crore and above', () => {
+  assert.equal(numberToWords(10000000000), 'One Thousand Crore Rupees and 00/100 Only');
+  assert.equal(
+    numberToWords(123456789012),
+    'Twelve Thousand Three Hundred Forty Five Crore Sixty Seven Lakh Eighty Nine Thousand Twelve Rupees and 00/100 Only'
+  );
+  assert.equal(numberToWords(1e21), '');
+});
+
 test('numberToWords rejects invalid/negative values', () => {
   assert.equal(numberToWords(-50), '');
   assert.equal(numberToWords(NaN), '');
@@ -59,6 +78,8 @@ test('formatAmount and isValidAmount', () => {
   assert.equal(isValidAmount(-1), false);
   assert.equal(isValidAmount('0.01'), true);
   assert.equal(isValidAmount('abc'), false);
+  assert.equal(isValidAmount(MAX_AMOUNT), true);
+  assert.equal(isValidAmount(MAX_AMOUNT + 1), false);
 });
 
 test('normalizeCheque trims and formats', () => {
@@ -132,6 +153,11 @@ test('sanitizeForCell prevents spreadsheet formula injection', () => {
 test('roundMoney rounds to 2 decimals', () => {
   assert.equal(roundMoney(1.005), 1.01);
   assert.equal(roundMoney('5000.50'), 5000.5);
+  assert.equal(roundMoney(10.075), 10.08);
+  assert.equal(roundMoney(1.255), 1.26);
+  assert.equal(roundMoney(-1.005), -1.01);
+  assert.equal(formatAmount(10.075), '10.08');
+  assert.equal(numberToWords(10.075), 'Ten Rupees and 08/100 Only');
   assert.equal(Number.isNaN(roundMoney('x')), true);
 });
 
@@ -147,8 +173,8 @@ test('getPageSize returns default cheque size and respects per-bank overrides', 
 test('getLayout preserves default page size and merges field overrides', () => {
   const layout = getLayout({ __default__: { date: { top: 1.1 }, page: { width: 8.0, height: 3.4 } } }, null);
   assert.equal(layout.date.top, 1.1);
-  assert.equal(layout.date.left, null);
-  assert.equal(layout.date.right, 0.5);
+  assert.equal(layout.date.left, DEFAULT_LAYOUT.date.left);
+  assert.equal(layout.date.right, DEFAULT_LAYOUT.date.right);
   assert.deepEqual(layout.page, { width: 8.0, height: 3.4 });
 });
 
@@ -188,4 +214,91 @@ test('normalizeCheque includes dateMode with AD default', () => {
   assert.equal(b.dateMode, 'BS');
   const c = normalizeCheque({ bankName: 'Nabil', payee: 'Ram', amount: '100', date: '2026-12-14', dateMode: 'INVALID', chequeType: 'Bearer' });
   assert.equal(c.dateMode, 'AD');
+});
+
+test('formatIndianNumber and formatChequeAmount use lakh/crore grouping', () => {
+  assert.equal(formatIndianNumber(500), '500.00');
+  assert.equal(formatIndianNumber(1234.5), '1,234.50');
+  assert.equal(formatIndianNumber(1234567.89), '12,34,567.89');
+  assert.equal(formatIndianNumber(87654321.05), '8,76,54,321.05');
+  assert.equal(formatIndianNumber(-123456), '-1,23,456.00');
+  assert.equal(formatChequeAmount(1234567.89), '12,34,567.89/-');
+  assert.equal(formatChequeAmount('abc'), '');
+});
+
+test('applyDateFormat supports separators and date boxes', () => {
+  assert.equal(applyDateFormat('14-12-2026', 'DD-MM-YYYY'), '14-12-2026');
+  assert.equal(applyDateFormat('14-12-2026', 'DD/MM/YYYY'), '14/12/2026');
+  assert.equal(applyDateFormat('14-12-2026', 'DDMMYYYY'), '14122026');
+  assert.equal(applyDateFormat('not-a-date', 'DDMMYYYY'), 'not-a-date');
+});
+
+test('wrapTextLines and fitFontSize keep text inside the field', () => {
+  // monospace-like measure: 0.6em per character
+  const measureAt = (px) => (s) => s.length * px * 0.6;
+  const text = 'Twelve Lakh Thirty Four Thousand Five Hundred Sixty Seven Rupees and 89/100 Only';
+  const lines = wrapTextLines(text, 300, 400, measureAt(13));
+  assert.ok(lines.length >= 2);
+  assert.equal(lines.join(' '), text);
+  assert.ok(lines.every((l, i) => measureAt(13)(l) <= (i === 0 ? 300 : 400)));
+
+  assert.equal(fitFontSize('Short', { startPx: 14, widthPx: 500, measureAt }), 14);
+  const long = 'Ram Bahadur Shrestha Construction and Suppliers Private Limited';
+  const size = fitFontSize(long, { startPx: 14, widthPx: 400, measureAt });
+  assert.ok(size < 14 && measureAt(size)(long) <= 400);
+  assert.equal(fitFontSize('x'.repeat(500), { startPx: 14, widthPx: 100, measureAt }), 8);
+  const wordsSize = fitFontSize(text, { startPx: 13, widthPx: 300, maxLines: 2, measureAt });
+  assert.ok(wrapTextLines(text, 300, 300, measureAt(wordsSize)).length <= 2);
+});
+
+test('default layout keeps payee, words and amount boxes apart and on the page', () => {
+  const l = DEFAULT_LAYOUT;
+  const payeeBottom = l.payee.top + (l.payee.fontSize * 1.2) / 96;
+  assert.ok(l.amount.top >= payeeBottom);
+  assert.ok(l.amountWords.left + l.amountWords.width <= l.amount.left);
+  assert.ok(l.amount.left + l.amount.width <= l.page.width);
+  assert.ok(l.date.left + l.date.boxWidth * 8 <= l.page.width);
+});
+
+test('presets: every built-in layout keeps fields inside the leaf', () => {
+  BANK_PRESETS.forEach((p) => {
+    const l = p.layout;
+    ['date', 'payee', 'amountWords', 'amount'].forEach((f) => {
+      assert.ok(l[f].left >= 0 && l[f].left + l[f].width <= l.page.width + 1e-9, p.id + ' ' + f);
+      assert.ok(l[f].top > 0 && l[f].top < l.page.height, p.id + ' ' + f);
+    });
+    // The amount box sits beside whichever "Rupees" line shares its row.
+    const w = l.amountWords;
+    const onLine1 = Math.abs(l.amount.top - w.top) < 0.05;
+    const rowRight = onLine1 ? w.left + w.width : w.left + w.line2Width;
+    assert.ok(rowRight <= l.amount.left + 1e-9, p.id + ' words/amount overlap');
+  });
+});
+
+test('findBankPreset matches bank names loosely and getLayout respects saved profiles', () => {
+  assert.equal(findBankPreset('Bank of Kathmandu Lumbini Ltd.').id, 'bok-prime');
+  assert.equal(findBankPreset('PRIME COMMERCIAL BANK').id, 'bok-prime');
+  assert.equal(findBankPreset('Rastriya Banijya Bank').id, 'rbb');
+  assert.equal(findBankPreset('RBB').id, 'rbb');
+  assert.equal(findBankPreset('National Co-operative Bank').id, 'national-coop');
+  assert.equal(findBankPreset('Nabil Bank'), null);
+  assert.equal(findBankPreset('Robbery Bank'), null);
+  assert.equal(findBankPreset('Tewa Multipurpose Co-Operative').id, 'tewa');
+  assert.equal(findBankPreset('Om Manab Shanti Saving').id, 'om-manab');
+  assert.equal(findBankPreset('ADBL').id, 'scb-adbl');
+
+  const bok = findBankPreset('Bank of Kathmandu').layout;
+  assert.deepEqual(getLayout({}, 'Bank of Kathmandu').amountWords, bok.amountWords);
+  assert.deepEqual(getLayout({}, 'Nabil Bank').amountWords, DEFAULT_LAYOUT.amountWords);
+  // A saved default profile wins over presets so existing calibrations don't change.
+  const saved = { __default__: { payee: { top: 2 } } };
+  assert.equal(getLayout(saved, 'Bank of Kathmandu').payee.top, 2);
+  assert.equal(getLayout(saved, 'Bank of Kathmandu').amountWords.left, DEFAULT_LAYOUT.amountWords.left);
+});
+
+test('stars and baseline helpers', () => {
+  assert.equal(withStars('Roy Ang'), '**Roy Ang**');
+  assert.equal(withStars(''), '');
+  assert.equal(formatChequeAmount(12345678, true), '**1,23,45,678.00**');
+  assert.equal(topFromBaseline(0.97, 14), 0.84);
 });
