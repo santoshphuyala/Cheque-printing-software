@@ -11,6 +11,10 @@ const {
   applyDateFormat,
   wrapTextLines,
   fitFontSize,
+  BANK_PRESETS,
+  findBankPreset,
+  topFromBaseline,
+  withStars,
   formatAmount,
   isValidAmount,
   normalizeCheque,
@@ -169,7 +173,7 @@ test('getPageSize returns default cheque size and respects per-bank overrides', 
 test('getLayout preserves default page size and merges field overrides', () => {
   const layout = getLayout({ __default__: { date: { top: 1.1 }, page: { width: 8.0, height: 3.4 } } }, null);
   assert.equal(layout.date.top, 1.1);
-  assert.equal(layout.date.left, null);
+  assert.equal(layout.date.left, DEFAULT_LAYOUT.date.left);
   assert.equal(layout.date.right, DEFAULT_LAYOUT.date.right);
   assert.deepEqual(layout.page, { width: 8.0, height: 3.4 });
 });
@@ -247,10 +251,54 @@ test('wrapTextLines and fitFontSize keep text inside the field', () => {
   assert.ok(wrapTextLines(text, 300, 300, measureAt(wordsSize)).length <= 2);
 });
 
-test('default layout keeps payee and amount boxes from overlapping', () => {
+test('default layout keeps payee, words and amount boxes apart and on the page', () => {
   const l = DEFAULT_LAYOUT;
-  const amountLeft = l.page.width - l.amount.right - l.amount.width;
-  const payeeBottom = l.payee.top + (l.payee.fontSize * 1.3) / 96;
-  assert.ok(l.amount.top >= payeeBottom || l.payee.left + l.payee.width <= amountLeft);
-  assert.ok(l.amountWords.left + l.amountWords.width <= amountLeft);
+  const payeeBottom = l.payee.top + (l.payee.fontSize * 1.2) / 96;
+  assert.ok(l.amount.top >= payeeBottom);
+  assert.ok(l.amountWords.left + l.amountWords.width <= l.amount.left);
+  assert.ok(l.amount.left + l.amount.width <= l.page.width);
+  assert.ok(l.date.left + l.date.boxWidth * 8 <= l.page.width);
+});
+
+test('presets: every built-in layout keeps fields inside the leaf', () => {
+  BANK_PRESETS.forEach((p) => {
+    const l = p.layout;
+    ['date', 'payee', 'amountWords', 'amount'].forEach((f) => {
+      assert.ok(l[f].left >= 0 && l[f].left + l[f].width <= l.page.width + 1e-9, p.id + ' ' + f);
+      assert.ok(l[f].top > 0 && l[f].top < l.page.height, p.id + ' ' + f);
+    });
+    // The amount box sits beside whichever "Rupees" line shares its row.
+    const w = l.amountWords;
+    const onLine1 = Math.abs(l.amount.top - w.top) < 0.05;
+    const rowRight = onLine1 ? w.left + w.width : w.left + w.line2Width;
+    assert.ok(rowRight <= l.amount.left + 1e-9, p.id + ' words/amount overlap');
+  });
+});
+
+test('findBankPreset matches bank names loosely and getLayout respects saved profiles', () => {
+  assert.equal(findBankPreset('Bank of Kathmandu Lumbini Ltd.').id, 'bok-prime');
+  assert.equal(findBankPreset('PRIME COMMERCIAL BANK').id, 'bok-prime');
+  assert.equal(findBankPreset('Rastriya Banijya Bank').id, 'rbb');
+  assert.equal(findBankPreset('RBB').id, 'rbb');
+  assert.equal(findBankPreset('National Co-operative Bank').id, 'national-coop');
+  assert.equal(findBankPreset('Nabil Bank'), null);
+  assert.equal(findBankPreset('Robbery Bank'), null);
+  assert.equal(findBankPreset('Tewa Multipurpose Co-Operative').id, 'tewa');
+  assert.equal(findBankPreset('Om Manab Shanti Saving').id, 'om-manab');
+  assert.equal(findBankPreset('ADBL').id, 'scb-adbl');
+
+  const bok = findBankPreset('Bank of Kathmandu').layout;
+  assert.deepEqual(getLayout({}, 'Bank of Kathmandu').amountWords, bok.amountWords);
+  assert.deepEqual(getLayout({}, 'Nabil Bank').amountWords, DEFAULT_LAYOUT.amountWords);
+  // A saved default profile wins over presets so existing calibrations don't change.
+  const saved = { __default__: { payee: { top: 2 } } };
+  assert.equal(getLayout(saved, 'Bank of Kathmandu').payee.top, 2);
+  assert.equal(getLayout(saved, 'Bank of Kathmandu').amountWords.left, DEFAULT_LAYOUT.amountWords.left);
+});
+
+test('stars and baseline helpers', () => {
+  assert.equal(withStars('Roy Ang'), '**Roy Ang**');
+  assert.equal(withStars(''), '');
+  assert.equal(formatChequeAmount(12345678, true), '**1,23,45,678.00**');
+  assert.equal(topFromBaseline(0.97, 14), 0.84);
 });

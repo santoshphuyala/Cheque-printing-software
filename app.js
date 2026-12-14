@@ -48,9 +48,16 @@
   }
 
   // Amount in figures as printed on the cheque, e.g. "12,34,567.89/-".
-  function formatChequeAmount(value) {
+  // With stars (anti-tamper, as printed by most Nepali cheque writers): "**12,34,567.89**".
+  function formatChequeAmount(value, stars) {
     const s = formatIndianNumber(value);
-    return s ? s + '/-' : '';
+    if (!s) return '';
+    return stars ? withStars(s) : s + '/-';
+  }
+
+  function withStars(text) {
+    const t = String(text == null ? '' : text).trim();
+    return t ? '**' + t + '**' : '';
   }
 
   function isValidAmount(value) {
@@ -280,11 +287,12 @@
     const minPx = opts.minPx || 8;
     const maxLines = opts.maxLines || 1;
     const indentPx = opts.indentPx || 0;
+    const otherWidthPx = opts.otherWidthPx || opts.widthPx;
     let size = opts.startPx;
     while (size > minPx) {
       const measure = opts.measureAt(size);
       const fits = maxLines > 1
-        ? wrapTextLines(text, opts.widthPx - indentPx, opts.widthPx, measure).length <= maxLines
+        ? wrapTextLines(text, opts.widthPx - indentPx, otherWidthPx, measure).length <= maxLines
         : measure(text) <= opts.widthPx;
       if (fits) return size;
       size = Math.max(minPx, size - 0.5);
@@ -323,21 +331,236 @@
   // Default cheque page size: 7.5in x 3.5in (190.5mm x 88.9mm), per Nepal Rastra Bank
   // cheque standards/specifications. Field defaults are NRB-inspired starting points;
   // calibrate per bank/cheque leaf in Layout Settings.
-  const DEFAULT_LAYOUT = {
-    page: { width: 7.5, height: 3.5 },
-    date: { top: 0.30, right: 0.25, left: null, width: 2.0, fontSize: 14, align: 'right', format: 'DD-MM-YYYY', letterSpacing: 0 },
-    payee: { top: 1.05, left: 0.95, right: null, width: 5.8, fontSize: 14, align: 'left' },
-    // lineHeight: distance (in) between the two "Rupees" lines; indent: extra left offset of line 1 (in).
-    amountWords: { top: 1.45, left: 0.95, right: null, width: 4.2, fontSize: 13, align: 'left', lineHeight: 0.40, indent: 0 },
-    // Amount box sits on the first "Rupees" line so it never collides with a long payee name.
-    amount: { top: 1.42, right: 0.35, left: null, width: 1.8, fontSize: 14, align: 'right' },
-    // rotate (deg): crossing is printed as two transverse parallel lines.
-    acPayee: { top: 0.45, left: 0.4, right: null, width: 1.4, fontSize: 12, align: 'center', rotate: -25 },
+  // Text box top for a given baseline: fields use line-height 1.2, so the baseline of
+  // Courier New sits 0.866em below the box top.
+  const BASELINE_EM = 0.866;
+  function topFromBaseline(baselineIn, fontPx) {
+    return Math.round((baselineIn - (BASELINE_EM * fontPx) / 96) * 100) / 100;
+  }
+
+  /**
+   * Builds a layout from positions measured on printed sample cheques (inches from the
+   * cheque's top-left corner; y values are text baselines).
+   *   date:   first box left edge, box width (0 = plain text), baseline
+   *   payee:  left, width, baseline
+   *   words:  left of line 2, line-1 indent, line-1 box width (from `left`), line-2 width, baselines
+   *   amount: box left, box width, baseline (centred in the box)
+   */
+  function measuredLayout(m) {
+    const FONT = 14;
+    return {
+      page: { width: 7.5, height: 3.5 },
+      date: {
+        top: topFromBaseline(m.date.base, FONT), left: m.date.left, right: null,
+        width: m.date.box ? Math.round(m.date.box * 8 * 1000) / 1000 : m.date.width,
+        fontSize: FONT, align: m.date.box ? 'left' : 'right',
+        format: m.date.box ? 'DDMMYYYY' : 'DD-MM-YYYY', boxWidth: m.date.box || 0,
+      },
+      payee: { top: topFromBaseline(m.payee.base, FONT), left: m.payee.left, right: null, width: m.payee.width, fontSize: FONT, align: 'left' },
+      amountWords: {
+        top: topFromBaseline(m.words.base1, FONT), left: m.words.left, right: null, width: m.words.width,
+        fontSize: FONT, align: 'left',
+        lineHeight: Math.round((m.words.base2 - m.words.base1) * 100) / 100,
+        indent: m.words.indent || 0, line2Width: m.words.line2Width,
+      },
+      amount: { top: topFromBaseline(m.amount.base, FONT), left: m.amount.left, right: null, width: m.amount.width, fontSize: FONT, align: 'center' },
+      // Crossing across the top-left corner, two parallel lines with "A/C PAYEE ONLY" between them.
+      acPayee: { top: 0.33, left: 0, right: null, width: 1.25, fontSize: 11, align: 'center', rotate: -35 },
+      style: { stars: true },
+    };
+  }
+
+  // NRB-standard 7.5 x 3.5 in leaf used by most commercial banks: 8 date boxes 0.25 in wide,
+  // "Pay ... or bearer" line, two "Rupees" lines and the amount box beside the first one.
+  const NRB_STANDARD = {
+    date: { left: 5.375, box: 0.25, base: 0.52 },
+    payee: { left: 1.5, width: 5.2, base: 0.97 },
+    words: { left: 0.8, width: 4.45, line2Width: 3.2, base1: 1.19, base2: 1.43 },
+    amount: { left: 5.4, width: 1.95, base: 1.39 },
   };
 
+  function variant(overrides) {
+    const m = JSON.parse(JSON.stringify(NRB_STANDARD));
+    Object.keys(overrides).forEach((k) => Object.assign(m[k], overrides[k]));
+    return measuredLayout(m);
+  }
+
+  const DEFAULT_LAYOUT = measuredLayout(NRB_STANDARD);
+
+  /**
+   * Built-in layouts measured from printed sample cheques published at
+   * https://freechequewriter.com/download/cheque-writing-printing-software-for-nepal-banks
+   * `match` entries must appear in the bank name (lower-case, spaces/punctuation removed);
+   * `abbr` entries must be the whole name, optionally followed by "bank" (e.g. "RBB", "RBB Bank").
+   * Starting points only: always confirm with a plain-paper test print.
+   */
+  const BANK_PRESETS = [
+    {
+      id: 'nrb-standard',
+      name: 'NRB standard (Nabil, Global IME, NIC Asia, NMB, Everest, Kumari, Prabhu, Sanima, Siddhartha, Laxmi, Citizens, Civil, Century, Mega, NCC, NB, Nepal Bank, NIBL, SBI, Machhapuchchhre, Sunrise, Jyoti, Shine Resunga…)',
+      match: [],
+      layout: DEFAULT_LAYOUT,
+    },
+    {
+      id: 'bok-prime',
+      name: 'Bank of Kathmandu Lumbini / Prime Bank',
+      match: ['bankofkathmandu', 'primebank', 'primecommercial'],
+      abbr: ['bok'],
+      layout: variant({
+        payee: { left: 1.55 },
+        words: { left: 0.29, indent: 0.51, width: 4.11, line2Width: 3.9, base1: 1.22, base2: 1.52 },
+        amount: { base: 1.41 },
+      }),
+    },
+    {
+      id: 'scb-adbl',
+      name: 'Standard Chartered / Agricultural Development Bank',
+      match: ['standardchartered', 'agriculturaldevelopment'],
+      abbr: ['adbl', 'adb'],
+      layout: variant({ payee: { base: 1.0 }, words: { left: 0.28, width: 4.95, line2Width: 3.8, base1: 1.2, base2: 1.44 } }),
+    },
+    {
+      id: 'himalayan',
+      name: 'Himalayan Bank',
+      match: ['himalayan'],
+      layout: variant({ words: { left: 0.62, width: 4.63, line2Width: 3.4 } }),
+    },
+    {
+      id: 'rbb',
+      name: 'Rastriya Banijya Bank',
+      match: ['rastriyabanijya'],
+      abbr: ['rbb'],
+      layout: variant({
+        date: { left: 5.385 },
+        payee: { left: 1.85, width: 4.9, base: 0.96 },
+        words: { left: 1.03, width: 4.3, line2Width: 3.5, base1: 1.21, base2: 1.45 },
+        amount: { left: 5.4, base: 1.35 },
+      }),
+    },
+    {
+      id: 'tewa',
+      name: 'Tewa Multipurpose Co-operative',
+      match: ['tewa'],
+      layout: variant({
+        date: { left: 5.85, box: 0, width: 1.45, base: 0.44 },
+        payee: { left: 1.48, base: 0.96 },
+        words: { left: 0.79, base1: 1.22, base2: 1.47 },
+        amount: { base: 1.41 },
+      }),
+    },
+    {
+      id: 'arunodaya',
+      name: 'Arunodaya Milk Product Co-operative',
+      match: ['arunodaya'],
+      layout: variant({
+        date: { left: 5.37, box: 0.245, base: 0.62 },
+        payee: { left: 1.4, base: 1.07 },
+        words: { left: 0.71, width: 4.55, line2Width: 3.7, base1: 1.32, base2: 1.58 },
+        amount: { base: 1.52 },
+      }),
+    },
+    {
+      id: 'bhanjyang',
+      name: 'Bhanjyang Saving & Credit Co-operative',
+      match: ['bhanjyang'],
+      layout: variant({
+        date: { left: 5.11, box: 0.273, base: 0.67 },
+        payee: { left: 0.64, width: 5.6, base: 1.19 },
+        words: { left: 0.89, indent: 0.28, width: 5.4, line2Width: 3.95, base1: 1.48, base2: 1.87 },
+        amount: { left: 5.55, width: 1.8, base: 1.87 },
+      }),
+    },
+    {
+      id: 'digo-bikash',
+      name: 'Digo Bikash Agriculture Co-operative',
+      match: ['digobikash'],
+      layout: variant({
+        date: { left: 5.11, box: 0.277, base: 0.79 },
+        payee: { left: 0.81, width: 5.6, base: 1.28 },
+        words: { left: 0.84, indent: 0.47, width: 4.77, line2Width: 4.1, base1: 1.57, base2: 1.96 },
+        amount: { left: 5.6, width: 1.75, base: 1.96 },
+      }),
+    },
+    {
+      id: 'manank',
+      name: 'Manank Saving & Credit Co-operative',
+      match: ['manank'],
+      layout: variant({
+        date: { left: 4.95, box: 0.284, base: 0.63 },
+        payee: { left: 0.76, width: 5.6, base: 1.08 },
+        words: { left: 0.88, indent: 0.19, width: 4.69, line2Width: 3.95, base1: 1.42, base2: 1.79 },
+        amount: { left: 5.5, width: 1.8, base: 1.79 },
+      }),
+    },
+    {
+      id: 'national-coop',
+      name: 'National Co-operative Bank',
+      match: ['nationalcooperative'],
+      layout: variant({
+        date: { left: 5.95, box: 0, width: 1.45, base: 0.72 },
+        payee: { left: 0.67, width: 5.6, base: 1.26 },
+        words: { left: 0.91, indent: 0.31, width: 5.06, line2Width: 4.0, base1: 1.63, base2: 2.01 },
+        amount: { left: 5.63, width: 1.75, base: 2.01 },
+      }),
+    },
+    {
+      id: 'navajeevan',
+      name: 'Navajeevan Co-operatives',
+      match: ['navajeevan'],
+      layout: variant({
+        date: { left: 5.26, box: 0.263, base: 0.51 },
+        payee: { left: 0.8, width: 5.6, base: 0.9 },
+        words: { left: 0.92, indent: 0.36, width: 4.26, line2Width: 3.25, base1: 1.21, base2: 1.56 },
+        amount: { left: 5.72, width: 1.65, base: 1.56 },
+      }),
+    },
+    {
+      id: 'nawa-bishwas',
+      name: 'Nawa Bishwas Saving & Credit Co-operative',
+      match: ['nawabishwas'],
+      layout: variant({
+        date: { left: 5.18, box: 0.273, base: 0.57 },
+        payee: { left: 0.5, width: 5.8, base: 1.2 },
+        words: { left: 0.17, indent: 0.62, width: 5.22, line2Width: 3.6, base1: 1.51, base2: 1.87 },
+        amount: { left: 5.65, width: 1.7, base: 1.79 },
+      }),
+    },
+    {
+      id: 'om-manab',
+      name: 'OM Manab Shanti Saving & Credit Co-operative',
+      match: ['ommanab', 'manabshanti'],
+      layout: variant({
+        date: { left: 5.49, box: 0.226, base: 0.49 },
+        payee: { left: 0.89, width: 5.4, base: 1.14 },
+        words: { left: 1.09, indent: 0.24, width: 4.34, line2Width: 4.0, base1: 1.41, base2: 1.71 },
+        amount: { left: 5.85, width: 1.55, base: 1.71 },
+      }),
+    },
+  ];
+
+  function normalizeBankKey(name) {
+    return String(name || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  }
+
+  function findBankPreset(bankName) {
+    const key = normalizeBankKey(bankName);
+    if (!key) return null;
+    return BANK_PRESETS.find((p) =>
+      p.match.some((m) => key.indexOf(m) !== -1) ||
+      (p.abbr || []).some((a) => key === a || key === a + 'bank' || key === a + 'bankltd')
+    ) || null;
+  }
+
+  function getPresetById(id) {
+    return BANK_PRESETS.find((p) => p.id === id) || null;
+  }
+
+  // Priority: saved bank profile > saved default profile > built-in bank preset > NRB standard.
+  // A saved default wins over presets so existing calibrations are never changed silently.
   function getLayout(layouts, bankName) {
-    const base = JSON.parse(JSON.stringify(DEFAULT_LAYOUT));
-    const custom = layouts && (layouts[bankName] || layouts['__default__']);
+    const custom = layouts && ((bankName && layouts[bankName]) || layouts['__default__']);
+    const preset = custom ? null : findBankPreset(bankName);
+    const base = JSON.parse(JSON.stringify(preset ? preset.layout : DEFAULT_LAYOUT));
     if (!custom) return base;
     // shallow-merge per field
     Object.keys(base).forEach((key) => {
@@ -371,7 +594,6 @@
     if (layout.width != null) el.style.width = layout.width + 'in';
     if (layout.fontSize != null) el.style.fontSize = layout.fontSize + 'px';
     if (layout.align) el.style.textAlign = layout.align;
-    if (layout.letterSpacing) el.style.letterSpacing = layout.letterSpacing + 'in';
     if (layout.rotate) {
       el.style.transform = 'rotate(' + layout.rotate + 'deg)';
       el.style.transformOrigin = 'center';
@@ -1001,13 +1223,16 @@
     const PX_PER_IN = 96;
     let measureCtx = null;
 
-    function measurerAt(fontPx, letterSpacingIn) {
-      if (!measureCtx) measureCtx = document.createElement('canvas').getContext('2d');
-      const spacingPx = (Number(letterSpacingIn) || 0) * PX_PER_IN;
+    function measurerAt(fontPx) {
       return function (str) {
         measureCtx.font = fontPx + 'px ' + CHEQUE_FONT;
-        return measureCtx.measureText(str).width + spacingPx * str.length;
+        return measureCtx.measureText(str).width;
       };
+    }
+
+    // Keep the text baseline on the cheque's writing line when the font is shrunk.
+    function baselineShiftPx(startPx, size) {
+      return (startPx - size) * BASELINE_EM;
     }
 
     // Shrink a single-line field so long text never spills into neighbouring fields.
@@ -1017,13 +1242,22 @@
       const widthPx = Number(fieldLayout.width) * PX_PER_IN;
       const startPx = Number(fieldLayout.fontSize) || 14;
       if (!(widthPx > 0) || !measureCtxAvailable()) return;
-      const size = fitFontSize(text, {
-        startPx,
-        widthPx,
-        maxLines: 1,
-        measureAt: (px) => measurerAt(px, fieldLayout.letterSpacing),
-      });
+      const size = fitFontSize(text, { startPx, widthPx, maxLines: 1, measureAt: measurerAt });
       el.style.fontSize = size + 'px';
+      if (size < startPx) el.style.paddingTop = baselineShiftPx(startPx, size) + 'px';
+    }
+
+    // One character per pre-printed date box, centred in the box.
+    function fillDateBoxes(el, text, boxWidthIn) {
+      el.textContent = '';
+      el.classList.add('cheque-single-line');
+      String(text).split('').forEach((ch) => {
+        const box = document.createElement('span');
+        box.className = 'cheque-date-box';
+        box.style.width = boxWidthIn + 'in';
+        box.textContent = ch;
+        el.appendChild(box);
+      });
     }
 
     function measureCtxAvailable() {
@@ -1038,21 +1272,27 @@
       el.textContent = '';
       const widthPx = Number(fieldLayout.width) * PX_PER_IN;
       const indentPx = (Number(fieldLayout.indent) || 0) * PX_PER_IN;
-      let size = Number(fieldLayout.fontSize) || 13;
+      const line2Px = Number(fieldLayout.line2Width) > 0 ? Number(fieldLayout.line2Width) * PX_PER_IN : widthPx;
+      const startPx = Number(fieldLayout.fontSize) || 14;
+      let size = startPx;
       let lines = [text];
       if (widthPx > 0 && measureCtxAvailable()) {
-        size = fitFontSize(text, { startPx: size, widthPx, maxLines: 2, indentPx, measureAt: (px) => measurerAt(px) });
-        lines = wrapTextLines(text, widthPx - indentPx, widthPx, measurerAt(size));
+        size = fitFontSize(text, { startPx, widthPx, otherWidthPx: line2Px, maxLines: 2, indentPx, measureAt: measurerAt });
+        lines = wrapTextLines(text, widthPx - indentPx, line2Px, measurerAt(size));
       }
       el.style.fontSize = size + 'px';
-      const naturalLinePx = size * 1.3;
-      const lineGapPx = fieldLayout.lineHeight != null ? Number(fieldLayout.lineHeight) * PX_PER_IN - naturalLinePx : 0;
+      // Baseline-to-baseline distance between the two "Rupees" lines.
+      const gapPx = Number(fieldLayout.lineHeight) > 0 ? Number(fieldLayout.lineHeight) * PX_PER_IN : size * 1.2;
       lines.forEach((line, i) => {
         const lineEl = document.createElement('div');
         lineEl.className = 'cheque-words-line';
         lineEl.textContent = line;
-        if (i === 0 && indentPx) lineEl.style.paddingLeft = indentPx + 'px';
-        if (i > 0 && lineGapPx) lineEl.style.marginTop = lineGapPx + 'px';
+        if (i === 0) {
+          if (indentPx) lineEl.style.paddingLeft = indentPx + 'px';
+          if (size < startPx) lineEl.style.marginTop = baselineShiftPx(startPx, size) + 'px';
+        } else {
+          lineEl.style.marginTop = (gapPx - size * 1.2) + 'px';
+        }
         el.appendChild(lineEl);
       });
     }
@@ -1072,7 +1312,7 @@
       if (cheque.chequeType === 'A/c Payee') {
         const ac = document.createElement('div');
         ac.className = 'cheque-ac-payee';
-        ac.textContent = 'A/C PAYEE';
+        ac.textContent = 'A/C PAYEE ONLY';
         applyLayoutToElement(ac, layout.acPayee);
         chequeEl.appendChild(ac);
       }
@@ -1080,25 +1320,29 @@
       const dateEl = document.createElement('div');
       dateEl.className = 'cheque-field cheque-date';
       applyLayoutToElement(dateEl, layout.date);
-      fitSingleLine(dateEl, applyDateFormat(formatChequeDate(cheque.date, cheque.dateMode), layout.date.format), layout.date);
+      const dateText = applyDateFormat(formatChequeDate(cheque.date, cheque.dateMode), layout.date.format);
+      if (Number(layout.date.boxWidth) > 0) fillDateBoxes(dateEl, dateText, Number(layout.date.boxWidth));
+      else fitSingleLine(dateEl, dateText, layout.date);
       chequeEl.appendChild(dateEl);
 
       const payeeEl = document.createElement('div');
       payeeEl.className = 'cheque-field cheque-payee';
       applyLayoutToElement(payeeEl, layout.payee);
-      fitSingleLine(payeeEl, cheque.payee, layout.payee);
+      const stars = !!(layout.style && layout.style.stars);
+      fitSingleLine(payeeEl, stars ? withStars(cheque.payee) : cheque.payee, layout.payee);
       chequeEl.appendChild(payeeEl);
 
       const wordsEl = document.createElement('div');
       wordsEl.className = 'cheque-field cheque-amount-words';
       applyLayoutToElement(wordsEl, layout.amountWords);
-      fillAmountWords(wordsEl, numberToWords(cheque.amount), layout.amountWords);
+      const words = numberToWords(cheque.amount);
+      fillAmountWords(wordsEl, stars ? withStars(words) : words, layout.amountWords);
       chequeEl.appendChild(wordsEl);
 
       const amountEl = document.createElement('div');
       amountEl.className = 'cheque-field cheque-amount';
       applyLayoutToElement(amountEl, layout.amount);
-      fitSingleLine(amountEl, formatChequeAmount(cheque.amount), layout.amount);
+      fitSingleLine(amountEl, formatChequeAmount(cheque.amount, stars), layout.amount);
       chequeEl.appendChild(amountEl);
 
       page.appendChild(chequeEl);
@@ -1349,7 +1593,7 @@
     // Layout settings (per bank / default)
     const layoutBankSelect = document.getElementById('layoutBank');
     const layoutFields = ['date', 'payee', 'amountWords', 'amount', 'acPayee'];
-    const layoutProps = ['top', 'left', 'right', 'width', 'fontSize', 'letterSpacing', 'lineHeight', 'indent', 'rotate'];
+    const layoutProps = ['top', 'left', 'right', 'width', 'fontSize', 'boxWidth', 'lineHeight', 'indent', 'line2Width', 'rotate'];
 
     function refreshLayoutBankOptions() {
       if (!layoutBankSelect) return;
@@ -1387,6 +1631,8 @@
       });
       const dateFormatEl = document.getElementById('layout_date_format');
       if (dateFormatEl) layout.date.format = DATE_FORMATS.indexOf(dateFormatEl.value) !== -1 ? dateFormatEl.value : DATE_FORMATS[0];
+      const starsEl = document.getElementById('layout_style_stars');
+      layout.style = { stars: starsEl ? starsEl.checked : DEFAULT_LAYOUT.style.stars };
 
       // Page size (cheque leaf size)
       const pageWidthEl = document.getElementById('layout_page_width');
@@ -1405,6 +1651,10 @@
       const layout = getLayout(state.layouts, profileName === '__default__' ? null : profileName);
       // For default profile, read __default__ custom if present, else DEFAULT_LAYOUT
       const source = (state.layouts && state.layouts[profileName]) ? getLayout({ [profileName]: state.layouts[profileName] }, profileName) : layout;
+      fillLayoutFormFrom(source);
+    }
+
+    function fillLayoutFormFrom(source) {
       layoutFields.forEach((field) => {
         layoutProps.forEach((prop) => {
           const el = document.getElementById('layout_' + field + '_' + prop);
@@ -1417,11 +1667,30 @@
       });
       const dateFormatEl = document.getElementById('layout_date_format');
       if (dateFormatEl) dateFormatEl.value = (source.date && source.date.format) || DATE_FORMATS[0];
+      const starsEl = document.getElementById('layout_style_stars');
+      if (starsEl) starsEl.checked = !!(source.style ? source.style.stars : DEFAULT_LAYOUT.style.stars);
 
       const pageWidthEl = document.getElementById('layout_page_width');
       const pageHeightEl = document.getElementById('layout_page_height');
       if (pageWidthEl) pageWidthEl.value = String((source.page && source.page.width) || DEFAULT_LAYOUT.page.width);
       if (pageHeightEl) pageHeightEl.value = String((source.page && source.page.height) || DEFAULT_LAYOUT.page.height);
+    }
+
+    const layoutPresetSelect = document.getElementById('layoutPreset');
+    if (layoutPresetSelect) {
+      BANK_PRESETS.forEach((preset) => {
+        const opt = document.createElement('option');
+        opt.value = preset.id;
+        opt.textContent = preset.name;
+        layoutPresetSelect.appendChild(opt);
+      });
+      layoutPresetSelect.addEventListener('change', function () {
+        const preset = getPresetById(layoutPresetSelect.value);
+        if (!preset) return;
+        fillLayoutFormFrom(JSON.parse(JSON.stringify(preset.layout)));
+        layoutPresetSelect.value = '';
+        setStatus('Loaded "' + preset.name.split(' (')[0] + '" layout. Run a test print, then click Save Layout Profile.', 'success');
+      });
     }
 
     if (layoutBankSelect) {
@@ -1523,6 +1792,10 @@
     getLayout,
     getPageSize,
     DEFAULT_LAYOUT,
+    BANK_PRESETS,
+    findBankPreset,
+    topFromBaseline,
+    withStars,
     STORAGE_KEY,
   };
 });

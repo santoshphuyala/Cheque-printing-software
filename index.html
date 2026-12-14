@@ -121,13 +121,18 @@
 
         .cheque-field {
             position: absolute;
-            line-height: 1.3;
+            line-height: 1.2;
             color: #111;
         }
 
         .cheque-single-line,
         .cheque-words-line {
             white-space: nowrap;
+        }
+
+        .cheque-date-box {
+            display: inline-block;
+            text-align: center;
         }
 
         .cheque-date {
@@ -164,15 +169,16 @@
             position: absolute;
             top: 0.45in;
             left: 0.4in;
-            font-size: 12px;
-            font-weight: 700;
+            font-size: 11px;
+            font-weight: 600;
             letter-spacing: 1px;
-            border-top: 2px solid #111;
-            border-bottom: 2px solid #111;
-            padding: 2px 8px;
+            white-space: nowrap;
+            border-top: 1.5px solid #111;
+            border-bottom: 1.5px solid #111;
+            padding: 2px 0;
             text-align: center;
-            width: 1.4in;
-            transform: rotate(-25deg);
+            width: 1.25in;
+            transform: rotate(-35deg);
         }
 
         @media (max-width: 576px) {
@@ -412,6 +418,22 @@
                 </div>
                 <p class="small-note mb-3">Default: 7.5 in × 3.5 in (190.5 mm × 88.9 mm), per Nepal Rastra Bank cheque standards. Adjust if your cheque leaf differs.</p>
 
+                <div class="row mb-3 align-items-end">
+                    <div class="col-md-8">
+                        <label for="layoutPreset" class="form-label">Load bank preset into the form</label>
+                        <select class="form-select" id="layoutPreset">
+                            <option value="">Choose a bank layout…</option>
+                        </select>
+                    </div>
+                    <div class="col-md-4">
+                        <div class="form-check">
+                            <input class="form-check-input" type="checkbox" id="layout_style_stars" checked>
+                            <label class="form-check-label" for="layout_style_stars">Print ** around payee, words and amount</label>
+                        </div>
+                    </div>
+                </div>
+                <p class="small-note mb-3">Presets are measured from printed sample cheques of Nepali banks. Banks with a matching preset use it automatically unless you have saved a profile for that bank or the default profile.</p>
+
                 <div class="layout-grid">
                     <fieldset class="layout-fieldset">
                         <legend>Date</legend>
@@ -427,7 +449,7 @@
                             <div class="col-6"><label class="form-label" for="layout_date_format">Format</label>
                                 <select class="form-select" id="layout_date_format"><option value="DD-MM-YYYY">DD-MM-YYYY</option><option value="DD/MM/YYYY">DD/MM/YYYY</option><option value="DDMMYYYY">DDMMYYYY (date boxes)</option></select>
                             </div>
-                            <div class="col-6"><label class="form-label" for="layout_date_letterSpacing">Digit spacing (in)</label><input class="form-control" id="layout_date_letterSpacing" type="number" step="0.01" min="0"></div>
+                            <div class="col-6"><label class="form-label" for="layout_date_boxWidth">Date box width (in, 0 = none)</label><input class="form-control" id="layout_date_boxWidth" type="number" step="0.005" min="0"></div>
                         </div>
                     </fieldset>
 
@@ -458,6 +480,7 @@
                             </div>
                             <div class="col-6"><label class="form-label" for="layout_amountWords_lineHeight">Line 2 gap (in)</label><input class="form-control" id="layout_amountWords_lineHeight" type="number" step="0.05" min="0"></div>
                             <div class="col-6"><label class="form-label" for="layout_amountWords_indent">Line 1 indent (in)</label><input class="form-control" id="layout_amountWords_indent" type="number" step="0.05" min="0"></div>
+                            <div class="col-6"><label class="form-label" for="layout_amountWords_line2Width">Line 2 width (in)</label><input class="form-control" id="layout_amountWords_line2Width" type="number" step="0.05" min="0"></div>
                         </div>
                     </fieldset>
 
