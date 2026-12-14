@@ -544,13 +544,14 @@
     if (!Number.isFinite(n) || n < 0 || String(mm).trim() === '') return null;
     const r = (v) => Math.round(v * 100) / 100;
     const inches = n / 25.4;
-    return { inches: r(inches), topForLine: r(Math.max(0, inches - 0.15)), topForBoxMiddle: r(Math.max(0, inches - 0.09)) };
+    // Three decimals: date box widths need thousandths (an error per box repeats across all 8 boxes).
+    return { inches: Math.round(inches * 1000) / 1000, topForLine: r(Math.max(0, inches - 0.15)), topForBoxMiddle: r(Math.max(0, inches - 0.09)) };
   }
 
   function describeMeasurement(mm) {
     const v = mmToLayoutInches(mm);
     if (!v) return 'Enter a value to convert.';
-    return v.inches.toFixed(2) + ' in (use for Left / Width). As a Top value: ' +
+    return v.inches.toFixed(3) + ' in (use for Left / Width / Box width). As a Top value: ' +
       v.topForLine.toFixed(2) + ' in if this is a writing line, ' +
       v.topForBoxMiddle.toFixed(2) + ' in if this is the middle of a box.';
   }
