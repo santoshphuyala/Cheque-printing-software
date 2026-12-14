@@ -35,7 +35,7 @@ Cheque layouts vary by bank and cheque stock. Before printing on a real cheque l
 4. Click **Save Layout Profile**.
 5. Do a test print on plain paper and align it against the cheque leaf.
 
-Default cheque page size is **7.5 in × 3.5 in (190.5 mm × 88.9 mm)**, per Nepal Rastra Bank cheque standards/specifications. You can change the size per layout profile if your cheque leaf differs.
+Default cheque page size is **7.5 in × 3.5 in (190.5 mm × 88.9 mm)**, per Nepal Rastra Bank cheque standards/specifications. Default field positions are NRB-inspired starting points; cheque layouts vary by bank, so calibrate positions/sizes per layout profile using a plain-paper test print before using real cheque leaves.
 
 ## Data & privacy
 

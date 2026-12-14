@@ -238,13 +238,14 @@
   // Default layout (inches)
   // ---------------------------
   // Default cheque page size: 7.5in x 3.5in (190.5mm x 88.9mm), per Nepal Rastra Bank
-  // cheque standards/specifications. Adjust per-bank in Layout Settings if needed.
+  // cheque standards/specifications. Field defaults are NRB-inspired starting points;
+  // calibrate per bank/cheque leaf in Layout Settings.
   const DEFAULT_LAYOUT = {
     page: { width: 7.5, height: 3.5 },
-    date: { top: 0.5, right: 0.5, left: null, width: 2.0, fontSize: 14, align: 'right' },
-    payee: { top: 1.2, left: 0.9, right: null, width: 6.0, fontSize: 14, align: 'left' },
-    amountWords: { top: 1.7, left: 0.9, right: null, width: 5.2, fontSize: 13, align: 'left' },
-    amount: { top: 2.2, right: 0.5, left: null, width: 1.6, fontSize: 14, align: 'right' },
+    date: { top: 0.30, right: 0.25, left: null, width: 2.0, fontSize: 14, align: 'right' },
+    payee: { top: 1.05, left: 0.95, right: null, width: 5.8, fontSize: 14, align: 'left' },
+    amountWords: { top: 1.45, left: 0.95, right: null, width: 4.2, fontSize: 13, align: 'left' },
+    amount: { top: 1.20, right: 0.35, left: null, width: 1.8, fontSize: 14, align: 'right' },
     acPayee: { top: 0.35, left: 0.4, right: null, width: 1.6, fontSize: 12, align: 'center' },
   };
 
