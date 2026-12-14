@@ -442,6 +442,64 @@
                     Leave field values blank to use the default.
                 </p>
 
+                <fieldset class="layout-fieldset mb-3">
+                    <legend>Printer paper (all banks)</legend>
+                    <div class="row g-2">
+                        <div class="col-md-4">
+                            <label class="form-label" for="printerPaper">Paper size in print dialog</label>
+                            <select class="form-select" id="printerPaper">
+                                <option value="A4">A4 portrait</option>
+                                <option value="Letter">Letter portrait</option>
+                                <option value="cheque">Cheque size (custom paper size set up in printer)</option>
+                            </select>
+                        </div>
+                        <div class="col-md-4">
+                            <label class="form-label" for="printerAlign">Where the leaf is fed</label>
+                            <select class="form-select" id="printerAlign">
+                                <option value="center">Centre of the paper tray</option>
+                                <option value="left">Against the left guide</option>
+                                <option value="right">Against the right guide</option>
+                            </select>
+                        </div>
+                        <div class="col-6 col-md-2">
+                            <label class="form-label" for="printerOffsetX">Shift right (in)</label>
+                            <input class="form-control" id="printerOffsetX" type="number" step="0.01" min="-3" max="3">
+                        </div>
+                        <div class="col-6 col-md-2">
+                            <label class="form-label" for="printerOffsetY">Shift down (in)</label>
+                            <input class="form-control" id="printerOffsetY" type="number" step="0.01" min="-3" max="3">
+                        </div>
+                    </div>
+                    <p class="small-note mt-2 mb-0">Feed the leaf with its long side across the printer and the top edge first, as you would an A4 sheet. In the print dialog choose the same paper size, Margins: None, Scale: 100%. If every field is off by the same amount, fix it here with Shift right / Shift down (negative values move left / up). Use "Cheque size" only if your printer driver has a 7.5 × 3.5 in custom paper size.</p>
+                    <details class="measure-guide mt-3" id="printOptionsGuide">
+                        <summary class="fw-semibold text-primary" style="cursor:pointer;">Which print options to choose (guide)</summary>
+                        <div class="mt-3">
+                            <p class="small-note mb-2"><strong>1. Look at how the leaf goes into your printer.</strong> The leaf goes in long side across, top edge first. The printer prints on an A4 (or Letter) page, and the app puts the cheque at the top of that page where the leaf actually is.</p>
+                            <svg viewBox="0 0 646 196" class="measure-figure" role="img" aria-label="Three ways a cheque leaf can be fed: centre, left guide, right guide"><defs><marker id="feedArrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#dc2626"/></marker></defs><text x="100.97" y="16" text-anchor="middle" font-size="12" font-weight="700" fill="#111" font-family="Arial, sans-serif">Centre of the paper tray</text><text x="100.97" y="30" text-anchor="middle" font-size="10" fill="#6b7280" font-family="Arial, sans-serif">both guides squeeze the leaf</text><rect x="2" y="42" width="197.94" height="8" rx="3" fill="#374151"/><path d="M10 52 H191.94 V190.6 M10 52 V190.6" fill="none" stroke="#9ca3af" stroke-dasharray="4 3"/><text x="100.97" y="186.6" text-anchor="middle" font-size="9" fill="#6b7280" font-family="Arial, sans-serif">A4 width 8.27 in (dashed)</text><rect x="18.47" y="52" width="165.0" height="77.0" fill="#fef9c3" stroke="#a16207"/><text x="26.47" y="68" font-size="10" font-weight="700" fill="#1e3a8a" font-family="Arial, sans-serif">CHEQUE LEAF</text><text x="175.47" y="68" text-anchor="end" font-size="9" fill="#111" font-family="'Courier New', monospace">14122026</text><line x1="38.47" y1="86" x2="163.47" y2="86" stroke="#a3a3a3"/><line x1="28.47" y1="100" x2="130.67000000000002" y2="100" stroke="#a3a3a3"/><rect x="137.26999999999998" y="92" width="41.25" height="12" fill="#fff" stroke="#a3a3a3"/><rect x="12.469999999999999" y="60" width="5" height="61.0" fill="#2563eb"/><rect x="184.47" y="60" width="5" height="61.0" fill="#2563eb"/><line x1="100.97" y1="159.0" x2="100.97" y2="135.0" stroke="#dc2626" stroke-width="2" marker-end="url(#feedArrow)"/><text x="108.97" y="153.0" font-size="10" fill="#dc2626" font-family="Arial, sans-serif">top edge goes in first</text><text x="322.90999999999997" y="16" text-anchor="middle" font-size="12" font-weight="700" fill="#111" font-family="Arial, sans-serif">Against the left guide</text><text x="322.90999999999997" y="30" text-anchor="middle" font-size="10" fill="#6b7280" font-family="Arial, sans-serif">leaf touches the fixed left side</text><rect x="223.94" y="42" width="197.94" height="8" rx="3" fill="#374151"/><path d="M231.94 52 H413.88 V190.6 M231.94 52 V190.6" fill="none" stroke="#9ca3af" stroke-dasharray="4 3"/><text x="322.90999999999997" y="186.6" text-anchor="middle" font-size="9" fill="#6b7280" font-family="Arial, sans-serif">A4 width 8.27 in (dashed)</text><rect x="231.94" y="52" width="165.0" height="77.0" fill="#fef9c3" stroke="#a16207"/><text x="239.94" y="68" font-size="10" font-weight="700" fill="#1e3a8a" font-family="Arial, sans-serif">CHEQUE LEAF</text><text x="388.94" y="68" text-anchor="end" font-size="9" fill="#111" font-family="'Courier New', monospace">14122026</text><line x1="251.94" y1="86" x2="376.94" y2="86" stroke="#a3a3a3"/><line x1="241.94" y1="100" x2="344.14" y2="100" stroke="#a3a3a3"/><rect x="350.74" y="92" width="41.25" height="12" fill="#fff" stroke="#a3a3a3"/><rect x="225.94" y="60" width="5" height="61.0" fill="#2563eb"/><line x1="322.90999999999997" y1="159.0" x2="322.90999999999997" y2="135.0" stroke="#dc2626" stroke-width="2" marker-end="url(#feedArrow)"/><text x="330.90999999999997" y="153.0" font-size="10" fill="#dc2626" font-family="Arial, sans-serif">top edge goes in first</text><text x="544.85" y="16" text-anchor="middle" font-size="12" font-weight="700" fill="#111" font-family="Arial, sans-serif">Against the right guide</text><text x="544.85" y="30" text-anchor="middle" font-size="10" fill="#6b7280" font-family="Arial, sans-serif">leaf touches the fixed right side</text><rect x="445.88" y="42" width="197.94" height="8" rx="3" fill="#374151"/><path d="M453.88 52 H635.8199999999999 V190.6 M453.88 52 V190.6" fill="none" stroke="#9ca3af" stroke-dasharray="4 3"/><text x="544.85" y="186.6" text-anchor="middle" font-size="9" fill="#6b7280" font-family="Arial, sans-serif">A4 width 8.27 in (dashed)</text><rect x="470.82" y="52" width="165.0" height="77.0" fill="#fef9c3" stroke="#a16207"/><text x="478.82" y="68" font-size="10" font-weight="700" fill="#1e3a8a" font-family="Arial, sans-serif">CHEQUE LEAF</text><text x="627.8199999999999" y="68" text-anchor="end" font-size="9" fill="#111" font-family="'Courier New', monospace">14122026</text><line x1="490.82" y1="86" x2="615.8199999999999" y2="86" stroke="#a3a3a3"/><line x1="480.82" y1="100" x2="583.02" y2="100" stroke="#a3a3a3"/><rect x="589.62" y="92" width="41.25" height="12" fill="#fff" stroke="#a3a3a3"/><rect x="636.8199999999999" y="60" width="5" height="61.0" fill="#2563eb"/><line x1="544.85" y1="159.0" x2="544.85" y2="135.0" stroke="#dc2626" stroke-width="2" marker-end="url(#feedArrow)"/><text x="552.85" y="153.0" font-size="10" fill="#dc2626" font-family="Arial, sans-serif">top edge goes in first</text></svg>
+                            <div class="table-responsive mt-2">
+                                <table class="table table-sm measure-table align-middle">
+                                    <thead><tr><th>Your printer</th><th>Paper size in print dialog</th><th>Where the leaf is fed</th></tr></thead>
+                                    <tbody><tr><td>Laser printer with a manual / single-sheet feed slot (most HP LaserJet, Canon LBP, Brother)</td><td>A4 portrait</td><td>Centre of the paper tray</td></tr><tr><td>Inkjet with a rear feed and one sliding guide (e.g. Epson L-series, Canon G-series)</td><td>A4 portrait</td><td>Left or right guide: the side the leaf rests against</td></tr><tr><td>Printer set up for US Letter paper</td><td>Letter portrait</td><td>Same as above</td></tr><tr><td>Printer driver already has a 7.5 × 3.5 in custom paper size</td><td>Cheque size</td><td>(not used)</td></tr><tr><td>Not sure</td><td>A4 portrait</td><td>Centre, then run the test print below</td></tr></tbody>
+                                </table>
+                            </div>
+                            <p class="small-note mb-2"><strong>2. Use these settings in the browser print dialog</strong> (click "More settings" in Chrome / Edge):</p>
+                            <div class="table-responsive">
+                                <table class="table table-sm measure-table align-middle">
+                                    <thead><tr><th>Print dialog option</th><th>Choose</th></tr></thead>
+                                    <tbody><tr><td>Destination / Printer</td><td>Your printer (not "Save as PDF")</td></tr><tr><td>Paper size</td><td>The same as <strong>Paper size in print dialog</strong> above (A4 or Letter)</td></tr><tr><td>Layout / Orientation</td><td>Portrait</td></tr><tr><td>Pages per sheet</td><td>1</td></tr><tr><td>Margins</td><td>None</td></tr><tr><td>Scale</td><td>Custom 100 (or "Actual size"). Never "Fit to page"</td></tr><tr><td>Headers and footers</td><td>Off</td></tr><tr><td>Paper source / tray (printer properties)</td><td>Manual feed or rear tray, where you put the leaf</td></tr></tbody>
+                                </table>
+                            </div>
+                            <p class="small-note mb-2"><strong>3. Check before using a real leaf.</strong> Click <strong>Test Print (plain paper)</strong> and print on a plain A4 sheet: the dashed box shows where the leaf will be. Then cut a plain sheet to the leaf's size (or use a photocopy of a leaf), feed it exactly like a leaf, print the test again and hold it against a real leaf.</p>
+                            <div class="table-responsive">
+                                <table class="table table-sm measure-table align-middle mb-0">
+                                    <thead><tr><th>If the print looks like this</th><th>Fix</th></tr></thead>
+                                    <tbody><tr><td>Text printed sideways or across the leaf</td><td>Paper size or orientation in the print dialog does not match. Choose the same paper size as above and Portrait.</td></tr><tr><td>All fields too far left or right by the same amount</td><td>Change <strong>Where the leaf is fed</strong>, or fix the rest with <strong>Shift right</strong> (negative moves left).</td></tr><tr><td>All fields too high or too low by the same amount</td><td><strong>Shift down</strong> (negative moves up).</td></tr><tr><td>Fields drift more the further they are from the corner, or text looks smaller</td><td>Scale is not 100%. Set Scale to Custom 100 / Actual size.</td></tr><tr><td>Only one field is off</td><td>Adjust that field in the bank’s layout profile below and save it.</td></tr><tr><td>Printer takes paper from the main tray instead of the leaf</td><td>In printer properties choose Manual feed / Rear tray as the paper source.</td></tr></tbody>
+                                </table>
+                            </div>
+                        </div>
+                    </details>
+                </fieldset>
+
                 <div class="row mb-3">
                     <div class="col-md-6">
                         <label for="layoutBank" class="form-label">Layout profile</label>
