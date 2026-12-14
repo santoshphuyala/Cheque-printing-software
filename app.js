@@ -601,6 +601,44 @@
   }
 
   // ---------------------------
+  // Printer paper
+  // ---------------------------
+  // Most printer drivers have no 7.5 x 3.5 in paper size. Chrome then puts the small cheque
+  // page on the printer's default paper (often A4 landscape), so nothing lines up with a leaf.
+  // Printing on a standard portrait sheet with the cheque where the leaf is fed avoids that.
+  const PAPER_SIZES = {
+    A4: { width: 8.27, height: 11.69, css: 'A4 portrait' },
+    Letter: { width: 8.5, height: 11, css: 'letter portrait' },
+  };
+  const PRINTER_ALIGNS = ['center', 'left', 'right'];
+  const DEFAULT_PRINTER = { paper: 'A4', align: 'center', offsetX: 0, offsetY: 0 };
+
+  function normalizePrinter(printer) {
+    const p = printer && typeof printer === 'object' ? printer : {};
+    const num = (v) => (Number.isFinite(Number(v)) && String(v).trim() !== '' ? Math.max(-3, Math.min(3, Number(v))) : 0);
+    return {
+      paper: p.paper === 'cheque' || PAPER_SIZES[p.paper] ? p.paper : DEFAULT_PRINTER.paper,
+      align: PRINTER_ALIGNS.indexOf(p.align) !== -1 ? p.align : DEFAULT_PRINTER.align,
+      offsetX: num(p.offsetX),
+      offsetY: num(p.offsetY),
+    };
+  }
+
+  // Sheet the browser prints on, and where the cheque sits on it (inches from the sheet's top-left).
+  function getPrintSheet(printer, pageSize) {
+    const p = normalizePrinter(printer);
+    const r = (v) => Math.round(v * 1000) / 1000;
+    if (p.paper === 'cheque') {
+      return { width: pageSize.width, height: pageSize.height, css: pageSize.width + 'in ' + pageSize.height + 'in', left: r(p.offsetX), top: r(p.offsetY) };
+    }
+    const sheet = PAPER_SIZES[p.paper];
+    let left = 0;
+    if (p.align === 'center') left = (sheet.width - pageSize.width) / 2;
+    else if (p.align === 'right') left = sheet.width - pageSize.width;
+    return { width: sheet.width, height: sheet.height, css: sheet.css, left: r(left + p.offsetX), top: r(p.offsetY) };
+  }
+
+  // ---------------------------
   // Storage
   // ---------------------------
   const STORAGE_KEY = 'cheque-printing-software:v1';
@@ -620,7 +658,7 @@
         const n = roundMoney(bankBalances[k]);
         cleanBalances[k] = Number.isFinite(n) ? n : 0;
       });
-      return { cheques, bankBalances: cleanBalances, layouts };
+      return { cheques, bankBalances: cleanBalances, layouts, printer: normalizePrinter(parsed.printer) };
     } catch (e) {
       return null;
     }
@@ -632,6 +670,7 @@
         cheques: state.cheques,
         bankBalances: state.bankBalances,
         layouts: state.layouts || {},
+        printer: normalizePrinter(state.printer),
       }));
     } catch (e) {
       // ignore quota/private mode errors; app still works in-memory
@@ -698,7 +737,7 @@
 
     if (!form || !tbody || !printableArea) return;
 
-    let state = loadState() || { cheques: [], bankBalances: {}, layouts: {} };
+    let state = loadState() || { cheques: [], bankBalances: {}, layouts: {}, printer: normalizePrinter() };
     let editIndex = null;
 
     function setStatus(message, type) {
@@ -1380,15 +1419,25 @@
       if (pendingPrintCleanup || document.body.classList.contains('printing-cheques')) cleanupAfterPrint();
 
       printableArea.innerHTML = '';
+      const printer = (options && options.printer) || state.printer;
       const sizes = {};
       const pageRules = [];
+      let firstSheet = null;
       items.forEach(({ cheque, layout, pageSize }) => {
-        const key = pageSize.width + 'x' + pageSize.height;
+        const sheet = getPrintSheet(printer, pageSize);
+        if (!firstSheet) firstSheet = sheet;
+        const key = sheet.css;
         if (!sizes[key]) {
           sizes[key] = 'cheque-size-' + pageRules.length;
-          pageRules.push('@page ' + sizes[key] + ' { size: ' + pageSize.width + 'in ' + pageSize.height + 'in; margin: 0; }');
+          pageRules.push('@page ' + sizes[key] + ' { size: ' + sheet.css + '; margin: 0; }');
         }
         const pageEl = buildChequePrintElement(cheque, layout, pageSize);
+        pageEl.style.width = sheet.width + 'in';
+        pageEl.style.height = sheet.height + 'in';
+        const chequeEl = pageEl.querySelector('.cheque');
+        chequeEl.style.position = 'absolute';
+        chequeEl.style.left = sheet.left + 'in';
+        chequeEl.style.top = sheet.top + 'in';
         pageEl.style.setProperty('page', sizes[key]);
         printableArea.appendChild(pageEl);
       });
@@ -1408,11 +1457,10 @@
       document.title = ' ';
 
       // Inject @page rules only during cheque printing so normal Ctrl+P is unaffected.
-      // The unnamed @page uses the first cheque's size (fallback for browsers without named pages).
-      const first = items[0].pageSize;
+      // The unnamed @page uses the first sheet's size (fallback for browsers without named pages).
       const pageStyle = document.createElement('style');
       pageStyle.id = 'cheque-print-page-style';
-      pageStyle.textContent = '@media print { @page { size: ' + first.width + 'in ' + first.height + 'in; margin: 0; } ' +
+      pageStyle.textContent = '@media print { @page { size: ' + firstSheet.css + '; margin: 0; } ' +
         pageRules.join(' ') + ' body { margin: 0 !important; padding: 0 !important; } }';
       document.head.appendChild(pageStyle);
 
@@ -1579,7 +1627,7 @@
       clearDataBtn.addEventListener('click', function () {
         const ok = window.confirm('Clear all cheque records and bank balances from this browser? This cannot be undone.');
         if (!ok) return;
-        state = { cheques: [], bankBalances: {}, layouts: state.layouts || {} };
+        state = { cheques: [], bankBalances: {}, layouts: state.layouts || {}, printer: state.printer };
         window.__chequeAppState = state;
         editIndex = null;
         clearState();
@@ -1699,6 +1747,36 @@
       });
     }
 
+    const printerInputs = {
+      paper: document.getElementById('printerPaper'),
+      align: document.getElementById('printerAlign'),
+      offsetX: document.getElementById('printerOffsetX'),
+      offsetY: document.getElementById('printerOffsetY'),
+    };
+
+    function readPrinterForm() {
+      const raw = {};
+      Object.keys(printerInputs).forEach((k) => { if (printerInputs[k]) raw[k] = printerInputs[k].value; });
+      return normalizePrinter(raw);
+    }
+
+    function fillPrinterForm() {
+      const p = normalizePrinter(state.printer);
+      Object.keys(printerInputs).forEach((k) => { if (printerInputs[k]) printerInputs[k].value = p[k]; });
+      if (printerInputs.align) printerInputs.align.disabled = p.paper === 'cheque';
+    }
+
+    Object.keys(printerInputs).forEach((k) => {
+      if (!printerInputs[k]) return;
+      printerInputs[k].addEventListener('change', function () {
+        state.printer = readPrinterForm();
+        saveState(state);
+        fillPrinterForm();
+        setStatus('Printer paper setting saved.', 'success');
+      });
+    });
+    fillPrinterForm();
+
     const saveLayoutBtn = document.getElementById('saveLayoutBtn');
     if (saveLayoutBtn) {
       saveLayoutBtn.addEventListener('click', function () {
@@ -1726,7 +1804,7 @@
           dateMode: getSelectedDateMode(),
           chequeType: 'A/c Payee',
         });
-        printPages([{ cheque: sample, layout: getLayout(formLayouts, profile), pageSize: getPageSize(formLayouts, profile) }], { test: true });
+        printPages([{ cheque: sample, layout: getLayout(formLayouts, profile), pageSize: getPageSize(formLayouts, profile) }], { test: true, printer: readPrinterForm() });
       });
     }
 
@@ -1791,6 +1869,9 @@
     sanitizeForCell,
     getLayout,
     getPageSize,
+    getPrintSheet,
+    normalizePrinter,
+    DEFAULT_PRINTER,
     DEFAULT_LAYOUT,
     BANK_PRESETS,
     findBankPreset,

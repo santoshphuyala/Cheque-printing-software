@@ -25,6 +25,14 @@ No build step is required.
 
 For best results, use a desktop browser and print at **100% scale** with margins set to **None**.
 
+### Printer paper
+
+Most printer drivers have no 7.5 × 3.5 in paper size, so the app prints each cheque on a standard **portrait** sheet (A4 by default, or Letter) at the spot where the leaf goes through the printer. Set this once in **Print Layout Settings → Printer paper**:
+
+- **Paper size in print dialog:** A4 portrait, Letter portrait, or Cheque size (only if your printer driver has a 7.5 × 3.5 in custom paper size). Pick the same paper size in the browser's print dialog.
+- **Where the leaf is fed:** centre of the tray (most manual-feed slots), against the left guide, or against the right guide. Feed the leaf with its long side across the printer and the top edge first.
+- **Shift right / Shift down (in):** moves every field by the same amount to correct the printer's feed position. Negative values move left / up.
+
 ## Print layout calibration
 
 Cheque layouts vary by bank and cheque stock. Before printing on a real cheque leaf:

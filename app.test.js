@@ -31,6 +31,9 @@ const {
   roundMoney,
   getLayout,
   getPageSize,
+  getPrintSheet,
+  normalizePrinter,
+  DEFAULT_PRINTER,
   DEFAULT_LAYOUT,
 } = require('./app.js');
 
@@ -301,4 +304,17 @@ test('stars and baseline helpers', () => {
   assert.equal(withStars(''), '');
   assert.equal(formatChequeAmount(12345678, true), '**1,23,45,678.00**');
   assert.equal(topFromBaseline(0.97, 14), 0.84);
+});
+
+test('getPrintSheet places the cheque where the leaf is fed', () => {
+  const cheque = { width: 7.5, height: 3.5 };
+  assert.deepEqual(normalizePrinter(undefined), DEFAULT_PRINTER);
+  assert.deepEqual(getPrintSheet(undefined, cheque), { width: 8.27, height: 11.69, css: 'A4 portrait', left: 0.385, top: 0 });
+  assert.equal(getPrintSheet({ paper: 'A4', align: 'left' }, cheque).left, 0);
+  assert.equal(getPrintSheet({ paper: 'A4', align: 'right' }, cheque).left, 0.77);
+  assert.deepEqual(getPrintSheet({ paper: 'Letter', align: 'center', offsetX: '-0.1', offsetY: 0.05 }, cheque),
+    { width: 8.5, height: 11, css: 'letter portrait', left: 0.4, top: 0.05 });
+  assert.deepEqual(getPrintSheet({ paper: 'cheque', align: 'right', offsetX: 0.02 }, { width: 8, height: 3.667 }),
+    { width: 8, height: 3.667, css: '8in 3.667in', left: 0.02, top: 0 });
+  assert.deepEqual(normalizePrinter({ paper: 'B5', align: 'middle', offsetX: 'x', offsetY: 9 }), { paper: 'A4', align: 'center', offsetX: 0, offsetY: 3 });
 });
