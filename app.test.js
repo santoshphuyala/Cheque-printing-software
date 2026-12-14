@@ -6,6 +6,11 @@ require('./bs-calendar.js');
 const {
   numberToWords,
   MAX_AMOUNT,
+  formatIndianNumber,
+  formatChequeAmount,
+  applyDateFormat,
+  wrapTextLines,
+  fitFontSize,
   formatAmount,
   isValidAmount,
   normalizeCheque,
@@ -205,4 +210,47 @@ test('normalizeCheque includes dateMode with AD default', () => {
   assert.equal(b.dateMode, 'BS');
   const c = normalizeCheque({ bankName: 'Nabil', payee: 'Ram', amount: '100', date: '2026-12-14', dateMode: 'INVALID', chequeType: 'Bearer' });
   assert.equal(c.dateMode, 'AD');
+});
+
+test('formatIndianNumber and formatChequeAmount use lakh/crore grouping', () => {
+  assert.equal(formatIndianNumber(500), '500.00');
+  assert.equal(formatIndianNumber(1234.5), '1,234.50');
+  assert.equal(formatIndianNumber(1234567.89), '12,34,567.89');
+  assert.equal(formatIndianNumber(87654321.05), '8,76,54,321.05');
+  assert.equal(formatIndianNumber(-123456), '-1,23,456.00');
+  assert.equal(formatChequeAmount(1234567.89), '12,34,567.89/-');
+  assert.equal(formatChequeAmount('abc'), '');
+});
+
+test('applyDateFormat supports separators and date boxes', () => {
+  assert.equal(applyDateFormat('14-12-2026', 'DD-MM-YYYY'), '14-12-2026');
+  assert.equal(applyDateFormat('14-12-2026', 'DD/MM/YYYY'), '14/12/2026');
+  assert.equal(applyDateFormat('14-12-2026', 'DDMMYYYY'), '14122026');
+  assert.equal(applyDateFormat('not-a-date', 'DDMMYYYY'), 'not-a-date');
+});
+
+test('wrapTextLines and fitFontSize keep text inside the field', () => {
+  // monospace-like measure: 0.6em per character
+  const measureAt = (px) => (s) => s.length * px * 0.6;
+  const text = 'Twelve Lakh Thirty Four Thousand Five Hundred Sixty Seven Rupees and 89/100 Only';
+  const lines = wrapTextLines(text, 300, 400, measureAt(13));
+  assert.ok(lines.length >= 2);
+  assert.equal(lines.join(' '), text);
+  assert.ok(lines.every((l, i) => measureAt(13)(l) <= (i === 0 ? 300 : 400)));
+
+  assert.equal(fitFontSize('Short', { startPx: 14, widthPx: 500, measureAt }), 14);
+  const long = 'Ram Bahadur Shrestha Construction and Suppliers Private Limited';
+  const size = fitFontSize(long, { startPx: 14, widthPx: 400, measureAt });
+  assert.ok(size < 14 && measureAt(size)(long) <= 400);
+  assert.equal(fitFontSize('x'.repeat(500), { startPx: 14, widthPx: 100, measureAt }), 8);
+  const wordsSize = fitFontSize(text, { startPx: 13, widthPx: 300, maxLines: 2, measureAt });
+  assert.ok(wrapTextLines(text, 300, 300, measureAt(wordsSize)).length <= 2);
+});
+
+test('default layout keeps payee and amount boxes from overlapping', () => {
+  const l = DEFAULT_LAYOUT;
+  const amountLeft = l.page.width - l.amount.right - l.amount.width;
+  const payeeBottom = l.payee.top + (l.payee.fontSize * 1.3) / 96;
+  assert.ok(l.amount.top >= payeeBottom || l.payee.left + l.payee.width <= amountLeft);
+  assert.ok(l.amountWords.left + l.amountWords.width <= amountLeft);
 });

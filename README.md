@@ -31,9 +31,11 @@ Cheque layouts vary by bank and cheque stock. Before printing on a real cheque l
 
 1. Open **Print Layout Settings (per bank)**.
 2. Select the layout profile (default or a specific bank).
-3. Adjust cheque page size and field positions/sizes (in inches) for Date, Payee, Amount in Words, Amount, and A/C Payee mark.
-4. Click **Save Layout Profile**.
-5. Do a test print on plain paper and align it against the cheque leaf.
+3. Adjust cheque page size and field positions/sizes (in inches) for Date, Payee, Amount in Words, Amount, and A/C Payee mark. Optional: date format (`DDMMYYYY` for cheques with date boxes) and digit spacing, the gap/indent for the second amount-in-words line, and the A/C Payee crossing angle.
+4. Click **Test Print (plain paper)** to print a sample cheque with the field boxes outlined, hold it against a cheque leaf, and adjust until it lines up.
+5. Click **Save Layout Profile**.
+
+When printing, each cheque uses its own bank's page size, so cheques from different banks can be printed together. Amounts are printed with lakh/crore commas and a `/-` suffix (e.g. `12,34,567.89/-`); long payee names shrink to fit on one line and amount in words wraps onto a second line.
 
 Default cheque page size is **7.5 in × 3.5 in (190.5 mm × 88.9 mm)**, per Nepal Rastra Bank cheque standards/specifications. Default field positions are NRB-inspired starting points; cheque layouts vary by bank, so calibrate positions/sizes per layout profile using a plain-paper test print before using real cheque leaves.
 

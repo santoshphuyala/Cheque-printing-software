@@ -33,6 +33,26 @@
     return n.toFixed(2);
   }
 
+  function formatIndianNumber(value) {
+    const fixed = formatAmount(value);
+    if (!fixed) return '';
+    const negative = fixed.charAt(0) === '-';
+    const parts = (negative ? fixed.slice(1) : fixed).split('.');
+    let intPart = parts[0];
+    if (intPart.length > 3) {
+      const last3 = intPart.slice(-3);
+      const rest = intPart.slice(0, -3).replace(/\B(?=(\d{2})+(?!\d))/g, ',');
+      intPart = rest + ',' + last3;
+    }
+    return (negative ? '-' : '') + intPart + '.' + parts[1];
+  }
+
+  // Amount in figures as printed on the cheque, e.g. "12,34,567.89/-".
+  function formatChequeAmount(value) {
+    const s = formatIndianNumber(value);
+    return s ? s + '/-' : '';
+  }
+
   function isValidAmount(value) {
     const n = roundMoney(value);
     return Number.isFinite(n) && n > 0 && n <= MAX_AMOUNT;
@@ -220,6 +240,58 @@
     return formatDateDisplay(isoDate);
   }
 
+  const DATE_FORMATS = ['DD-MM-YYYY', 'DD/MM/YYYY', 'DDMMYYYY'];
+
+  // Apply a cheque date format to a "DD-MM-YYYY" string. DDMMYYYY suits cheques with date boxes.
+  function applyDateFormat(display, format) {
+    if (typeof display !== 'string' || !/^\d{2}-\d{2}-\d{4}$/.test(display)) return display;
+    if (format === 'DD/MM/YYYY') return display.replace(/-/g, '/');
+    if (format === 'DDMMYYYY') return display.replace(/-/g, '');
+    return display;
+  }
+
+  /**
+   * Greedy word wrap. `measure(str)` returns the rendered width in px.
+   * The first line can be narrower (first-line indent).
+   */
+  function wrapTextLines(text, firstLineWidth, otherLineWidth, measure) {
+    const words = String(text || '').split(/\s+/).filter(Boolean);
+    const lines = [];
+    let current = '';
+    words.forEach((word) => {
+      const candidate = current ? current + ' ' + word : word;
+      const limit = lines.length === 0 ? firstLineWidth : otherLineWidth;
+      if (current && measure(candidate) > limit) {
+        lines.push(current);
+        current = word;
+      } else {
+        current = candidate;
+      }
+    });
+    if (current) lines.push(current);
+    return lines;
+  }
+
+  /**
+   * Largest font size (px, in 0.5 steps, >= minPx) at which `text` fits in `widthPx`
+   * on at most `maxLines` lines. `measureAt(px)` returns a measure(str) function.
+   */
+  function fitFontSize(text, opts) {
+    const minPx = opts.minPx || 8;
+    const maxLines = opts.maxLines || 1;
+    const indentPx = opts.indentPx || 0;
+    let size = opts.startPx;
+    while (size > minPx) {
+      const measure = opts.measureAt(size);
+      const fits = maxLines > 1
+        ? wrapTextLines(text, opts.widthPx - indentPx, opts.widthPx, measure).length <= maxLines
+        : measure(text) <= opts.widthPx;
+      if (fits) return size;
+      size = Math.max(minPx, size - 0.5);
+    }
+    return minPx;
+  }
+
   function formatDateDisplay(isoDate) {
     // Keep ISO (YYYY-MM-DD) as the canonical stored value, but display as DD-MM-YYYY
     // which is common on Nepali cheques. If not ISO, return as-is.
@@ -253,11 +325,14 @@
   // calibrate per bank/cheque leaf in Layout Settings.
   const DEFAULT_LAYOUT = {
     page: { width: 7.5, height: 3.5 },
-    date: { top: 0.30, right: 0.25, left: null, width: 2.0, fontSize: 14, align: 'right' },
+    date: { top: 0.30, right: 0.25, left: null, width: 2.0, fontSize: 14, align: 'right', format: 'DD-MM-YYYY', letterSpacing: 0 },
     payee: { top: 1.05, left: 0.95, right: null, width: 5.8, fontSize: 14, align: 'left' },
-    amountWords: { top: 1.45, left: 0.95, right: null, width: 4.2, fontSize: 13, align: 'left' },
-    amount: { top: 1.20, right: 0.35, left: null, width: 1.8, fontSize: 14, align: 'right' },
-    acPayee: { top: 0.35, left: 0.4, right: null, width: 1.6, fontSize: 12, align: 'center' },
+    // lineHeight: distance (in) between the two "Rupees" lines; indent: extra left offset of line 1 (in).
+    amountWords: { top: 1.45, left: 0.95, right: null, width: 4.2, fontSize: 13, align: 'left', lineHeight: 0.40, indent: 0 },
+    // Amount box sits on the first "Rupees" line so it never collides with a long payee name.
+    amount: { top: 1.42, right: 0.35, left: null, width: 1.8, fontSize: 14, align: 'right' },
+    // rotate (deg): crossing is printed as two transverse parallel lines.
+    acPayee: { top: 0.45, left: 0.4, right: null, width: 1.4, fontSize: 12, align: 'center', rotate: -25 },
   };
 
   function getLayout(layouts, bankName) {
@@ -296,6 +371,11 @@
     if (layout.width != null) el.style.width = layout.width + 'in';
     if (layout.fontSize != null) el.style.fontSize = layout.fontSize + 'px';
     if (layout.align) el.style.textAlign = layout.align;
+    if (layout.letterSpacing) el.style.letterSpacing = layout.letterSpacing + 'in';
+    if (layout.rotate) {
+      el.style.transform = 'rotate(' + layout.rotate + 'deg)';
+      el.style.transformOrigin = 'center';
+    }
   }
 
   // ---------------------------
@@ -917,10 +997,67 @@
       setStatus('Edit cancelled.', 'info');
     });
 
-    function buildChequePrintElement(cheque) {
-      const layout = getLayout(state.layouts, cheque.bankName);
-      const pageSize = getPageSize(state.layouts, cheque.bankName);
+    const CHEQUE_FONT = "'Courier New', Courier, monospace";
+    const PX_PER_IN = 96;
+    let measureCtx = null;
 
+    function measurerAt(fontPx, letterSpacingIn) {
+      if (!measureCtx) measureCtx = document.createElement('canvas').getContext('2d');
+      const spacingPx = (Number(letterSpacingIn) || 0) * PX_PER_IN;
+      return function (str) {
+        measureCtx.font = fontPx + 'px ' + CHEQUE_FONT;
+        return measureCtx.measureText(str).width + spacingPx * str.length;
+      };
+    }
+
+    // Shrink a single-line field so long text never spills into neighbouring fields.
+    function fitSingleLine(el, text, fieldLayout) {
+      el.classList.add('cheque-single-line');
+      el.textContent = text;
+      const widthPx = Number(fieldLayout.width) * PX_PER_IN;
+      const startPx = Number(fieldLayout.fontSize) || 14;
+      if (!(widthPx > 0) || !measureCtxAvailable()) return;
+      const size = fitFontSize(text, {
+        startPx,
+        widthPx,
+        maxLines: 1,
+        measureAt: (px) => measurerAt(px, fieldLayout.letterSpacing),
+      });
+      el.style.fontSize = size + 'px';
+    }
+
+    function measureCtxAvailable() {
+      try {
+        if (!measureCtx) measureCtx = document.createElement('canvas').getContext('2d');
+      } catch (e) { measureCtx = null; }
+      return !!measureCtx;
+    }
+
+    // Amount in words: max 2 lines; line 2 is placed `lineHeight` inches below line 1.
+    function fillAmountWords(el, text, fieldLayout) {
+      el.textContent = '';
+      const widthPx = Number(fieldLayout.width) * PX_PER_IN;
+      const indentPx = (Number(fieldLayout.indent) || 0) * PX_PER_IN;
+      let size = Number(fieldLayout.fontSize) || 13;
+      let lines = [text];
+      if (widthPx > 0 && measureCtxAvailable()) {
+        size = fitFontSize(text, { startPx: size, widthPx, maxLines: 2, indentPx, measureAt: (px) => measurerAt(px) });
+        lines = wrapTextLines(text, widthPx - indentPx, widthPx, measurerAt(size));
+      }
+      el.style.fontSize = size + 'px';
+      const naturalLinePx = size * 1.3;
+      const lineGapPx = fieldLayout.lineHeight != null ? Number(fieldLayout.lineHeight) * PX_PER_IN - naturalLinePx : 0;
+      lines.forEach((line, i) => {
+        const lineEl = document.createElement('div');
+        lineEl.className = 'cheque-words-line';
+        lineEl.textContent = line;
+        if (i === 0 && indentPx) lineEl.style.paddingLeft = indentPx + 'px';
+        if (i > 0 && lineGapPx) lineEl.style.marginTop = lineGapPx + 'px';
+        el.appendChild(lineEl);
+      });
+    }
+
+    function buildChequePrintElement(cheque, layout, pageSize) {
       const page = document.createElement('div');
       page.className = 'cheque-page';
       page.style.width = pageSize.width + 'in';
@@ -931,7 +1068,7 @@
       chequeEl.style.width = pageSize.width + 'in';
       chequeEl.style.height = pageSize.height + 'in';
 
-      // A/C Payee marker
+      // A/C Payee crossing
       if (cheque.chequeType === 'A/c Payee') {
         const ac = document.createElement('div');
         ac.className = 'cheque-ac-payee';
@@ -942,26 +1079,26 @@
 
       const dateEl = document.createElement('div');
       dateEl.className = 'cheque-field cheque-date';
-      dateEl.textContent = formatChequeDate(cheque.date, cheque.dateMode);
       applyLayoutToElement(dateEl, layout.date);
+      fitSingleLine(dateEl, applyDateFormat(formatChequeDate(cheque.date, cheque.dateMode), layout.date.format), layout.date);
       chequeEl.appendChild(dateEl);
 
       const payeeEl = document.createElement('div');
       payeeEl.className = 'cheque-field cheque-payee';
-      payeeEl.textContent = cheque.payee;
       applyLayoutToElement(payeeEl, layout.payee);
+      fitSingleLine(payeeEl, cheque.payee, layout.payee);
       chequeEl.appendChild(payeeEl);
 
       const wordsEl = document.createElement('div');
       wordsEl.className = 'cheque-field cheque-amount-words';
-      wordsEl.textContent = numberToWords(cheque.amount);
       applyLayoutToElement(wordsEl, layout.amountWords);
+      fillAmountWords(wordsEl, numberToWords(cheque.amount), layout.amountWords);
       chequeEl.appendChild(wordsEl);
 
       const amountEl = document.createElement('div');
       amountEl.className = 'cheque-field cheque-amount';
-      amountEl.textContent = formatAmount(cheque.amount);
       applyLayoutToElement(amountEl, layout.amount);
+      fitSingleLine(amountEl, formatChequeAmount(cheque.amount), layout.amount);
       chequeEl.appendChild(amountEl);
 
       page.appendChild(chequeEl);
@@ -969,10 +1106,11 @@
     }
 
     let pendingPrintCleanup = null;
+    let printFallbackTimer = null;
 
     function cleanupAfterPrint() {
       printableArea.innerHTML = '';
-      printableArea.classList.remove('is-printing');
+      printableArea.classList.remove('is-printing', 'cheque-test');
       document.body.classList.remove('printing-cheques');
       const pageStyle = document.getElementById('cheque-print-page-style');
       if (pageStyle) pageStyle.remove();
@@ -984,21 +1122,31 @@
         window.removeEventListener('afterprint', pendingPrintCleanup);
         pendingPrintCleanup = null;
       }
+      if (printFallbackTimer) {
+        clearTimeout(printFallbackTimer);
+        printFallbackTimer = null;
+      }
     }
 
-    function printCheques(indices) {
-      const valid = indices
-        .map((i) => ({ i: Number(i), cheque: state.cheques[Number(i)] }))
-        .filter((x) => x.cheque);
-
-      if (valid.length === 0) {
-        setStatus('No valid cheques to print.', 'error');
-        return;
-      }
+    /**
+     * items: [{ cheque, layout, pageSize }]. Each cheque gets its own named @page so cheques
+     * from banks with different leaf sizes print correctly in one job.
+     */
+    function printPages(items, options) {
+      if (pendingPrintCleanup || document.body.classList.contains('printing-cheques')) cleanupAfterPrint();
 
       printableArea.innerHTML = '';
-      valid.forEach(({ cheque }) => {
-        printableArea.appendChild(buildChequePrintElement(cheque));
+      const sizes = {};
+      const pageRules = [];
+      items.forEach(({ cheque, layout, pageSize }) => {
+        const key = pageSize.width + 'x' + pageSize.height;
+        if (!sizes[key]) {
+          sizes[key] = 'cheque-size-' + pageRules.length;
+          pageRules.push('@page ' + sizes[key] + ' { size: ' + pageSize.width + 'in ' + pageSize.height + 'in; margin: 0; }');
+        }
+        const pageEl = buildChequePrintElement(cheque, layout, pageSize);
+        pageEl.style.setProperty('page', sizes[key]);
+        printableArea.appendChild(pageEl);
       });
 
       // Defensive: print CSS hides .container; ensure the print area is not inside it.
@@ -1007,24 +1155,21 @@
         appContainer.insertAdjacentElement('afterend', printableArea);
       }
 
-      // Use the first selected cheque's configured page size for @page.
-      // (If printing cheques from banks with different sizes, print them separately.)
-      const firstCheque = valid[0].cheque;
-      const pageSize = getPageSize(state.layouts, firstCheque.bankName);
-
       printableArea.classList.add('is-printing');
+      printableArea.classList.toggle('cheque-test', !!(options && options.test));
       document.body.classList.add('printing-cheques');
 
       // Temporarily clear title to reduce browser header/footer text in print dialogs.
       cleanupAfterPrint._originalTitle = document.title;
       document.title = ' ';
 
-      // Inject @page rule only during cheque printing so normal Ctrl+P is unaffected.
-      const existingPageStyle = document.getElementById('cheque-print-page-style');
-      if (existingPageStyle) existingPageStyle.remove();
+      // Inject @page rules only during cheque printing so normal Ctrl+P is unaffected.
+      // The unnamed @page uses the first cheque's size (fallback for browsers without named pages).
+      const first = items[0].pageSize;
       const pageStyle = document.createElement('style');
       pageStyle.id = 'cheque-print-page-style';
-      pageStyle.textContent = '@media print { @page { size: ' + pageSize.width + 'in ' + pageSize.height + 'in; margin: 0; } body { margin: 0 !important; padding: 0 !important; } }';
+      pageStyle.textContent = '@media print { @page { size: ' + first.width + 'in ' + first.height + 'in; margin: 0; } ' +
+        pageRules.join(' ') + ' body { margin: 0 !important; padding: 0 !important; } }';
       document.head.appendChild(pageStyle);
 
       pendingPrintCleanup = function () {
@@ -1042,17 +1187,32 @@
             setStatus('Printing failed. Please try again from your browser print menu.', 'error');
             return;
           }
-          // In browsers where print() is blocking, afterprint may have already fired.
-          // In browsers where it is async, afterprint will handle cleanup.
-          // Fallback: if afterprint never fires (rare), clean up after a long delay
-          // so we don't hide the content while the print dialog is still open.
-          setTimeout(() => {
+          // Fallback if afterprint never fires (rare); long delay so the dialog is not affected.
+          printFallbackTimer = setTimeout(() => {
+            printFallbackTimer = null;
             if (document.body.classList.contains('printing-cheques') && !window.matchMedia('print').matches) {
               cleanupAfterPrint();
             }
           }, 60000);
         });
       });
+    }
+
+    function printCheques(indices) {
+      const items = indices
+        .map((i) => state.cheques[Number(i)])
+        .filter(Boolean)
+        .map((cheque) => ({
+          cheque,
+          layout: getLayout(state.layouts, cheque.bankName),
+          pageSize: getPageSize(state.layouts, cheque.bankName),
+        }));
+
+      if (items.length === 0) {
+        setStatus('No valid cheques to print.', 'error');
+        return;
+      }
+      printPages(items);
     }
 
     document.getElementById('printSelectedBtn').addEventListener('click', function () {
@@ -1189,7 +1349,7 @@
     // Layout settings (per bank / default)
     const layoutBankSelect = document.getElementById('layoutBank');
     const layoutFields = ['date', 'payee', 'amountWords', 'amount', 'acPayee'];
-    const layoutProps = ['top', 'left', 'right', 'width', 'fontSize'];
+    const layoutProps = ['top', 'left', 'right', 'width', 'fontSize', 'letterSpacing', 'lineHeight', 'indent', 'rotate'];
 
     function refreshLayoutBankOptions() {
       if (!layoutBankSelect) return;
@@ -1225,6 +1385,8 @@
         const alignEl = document.getElementById('layout_' + field + '_align');
         if (alignEl) layout[field].align = alignEl.value;
       });
+      const dateFormatEl = document.getElementById('layout_date_format');
+      if (dateFormatEl) layout.date.format = DATE_FORMATS.indexOf(dateFormatEl.value) !== -1 ? dateFormatEl.value : DATE_FORMATS[0];
 
       // Page size (cheque leaf size)
       const pageWidthEl = document.getElementById('layout_page_width');
@@ -1253,6 +1415,8 @@
         const alignEl = document.getElementById('layout_' + field + '_align');
         if (alignEl && source[field]) alignEl.value = source[field].align || 'left';
       });
+      const dateFormatEl = document.getElementById('layout_date_format');
+      if (dateFormatEl) dateFormatEl.value = (source.date && source.date.format) || DATE_FORMATS[0];
 
       const pageWidthEl = document.getElementById('layout_page_width');
       const pageHeightEl = document.getElementById('layout_page_height');
@@ -1274,6 +1438,26 @@
         state.layouts[profile] = readLayoutForm();
         persist();
         setStatus('Layout saved for ' + (profile === '__default__' ? 'default profile' : profile) + '.', 'success');
+      });
+    }
+
+    const testPrintLayoutBtn = document.getElementById('testPrintLayoutBtn');
+    if (testPrintLayoutBtn) {
+      testPrintLayoutBtn.addEventListener('click', function () {
+        // Uses the values currently in the form (saved or not) so calibration is quick.
+        const profile = (layoutBankSelect && layoutBankSelect.value) || '__default__';
+        const formLayouts = { [profile]: readLayoutForm() };
+        const today = new Date();
+        const todayIso = today.getFullYear() + '-' + String(today.getMonth() + 1).padStart(2, '0') + '-' + String(today.getDate()).padStart(2, '0');
+        const sample = normalizeCheque({
+          bankName: profile === '__default__' ? 'Sample Bank' : profile,
+          payee: 'Sample Payee Name Private Limited',
+          amount: '1234567.89',
+          date: todayIso,
+          dateMode: getSelectedDateMode(),
+          chequeType: 'A/c Payee',
+        });
+        printPages([{ cheque: sample, layout: getLayout(formLayouts, profile), pageSize: getPageSize(formLayouts, profile) }], { test: true });
       });
     }
 
@@ -1316,6 +1500,12 @@
     isValidAmount,
     numberToWords,
     MAX_AMOUNT,
+    formatIndianNumber,
+    formatChequeAmount,
+    applyDateFormat,
+    DATE_FORMATS,
+    wrapTextLines,
+    fitFontSize,
     normalizeCheque,
     validateCheque,
     computeBalancesAfterAdd,
