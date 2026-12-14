@@ -15,6 +15,7 @@ const {
   findBankPreset,
   topFromBaseline,
   withStars,
+  mmToLayoutInches,
   formatAmount,
   isValidAmount,
   normalizeCheque,
@@ -317,4 +318,14 @@ test('getPrintSheet places the cheque where the leaf is fed', () => {
   assert.deepEqual(getPrintSheet({ paper: 'cheque', align: 'right', offsetX: 0.02 }, { width: 8, height: 3.667 }),
     { width: 8, height: 3.667, css: '8in 3.667in', left: 0.02, top: 0 });
   assert.deepEqual(normalizePrinter({ paper: 'B5', align: 'middle', offsetX: 'x', offsetY: 9 }), { paper: 'A4', align: 'center', offsetX: 0, offsetY: 3 });
+});
+
+test('mmToLayoutInches converts ruler readings to layout values', () => {
+  assert.deepEqual(mmToLayoutInches(25.4), { inches: 1, topForLine: 0.85, topForBoxMiddle: 0.91 });
+  assert.deepEqual(mmToLayoutInches('190.5'), { inches: 7.5, topForLine: 7.35, topForBoxMiddle: 7.41 });
+  assert.equal(mmToLayoutInches(2).topForLine, 0);
+  assert.equal(mmToLayoutInches(6.223).inches, 0.245);
+  assert.equal(mmToLayoutInches(''), null);
+  assert.equal(mmToLayoutInches(-1), null);
+  assert.equal(mmToLayoutInches('abc'), null);
 });

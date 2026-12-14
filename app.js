@@ -538,6 +538,24 @@
     },
   ];
 
+  // Converts a ruler reading (mm from the leaf's top or left edge) into layout values.
+  function mmToLayoutInches(mm) {
+    const n = Number(mm);
+    if (!Number.isFinite(n) || n < 0 || String(mm).trim() === '') return null;
+    const r = (v) => Math.round(v * 100) / 100;
+    const inches = n / 25.4;
+    // Three decimals: date box widths need thousandths (an error per box repeats across all 8 boxes).
+    return { inches: Math.round(inches * 1000) / 1000, topForLine: r(Math.max(0, inches - 0.15)), topForBoxMiddle: r(Math.max(0, inches - 0.09)) };
+  }
+
+  function describeMeasurement(mm) {
+    const v = mmToLayoutInches(mm);
+    if (!v) return 'Enter a value to convert.';
+    return v.inches.toFixed(3) + ' in (use for Left / Width / Box width). As a Top value: ' +
+      v.topForLine.toFixed(2) + ' in if this is a writing line, ' +
+      v.topForBoxMiddle.toFixed(2) + ' in if this is the middle of a box.';
+  }
+
   function normalizeBankKey(name) {
     return String(name || '').toLowerCase().replace(/[^a-z0-9]/g, '');
   }
@@ -1724,6 +1742,14 @@
       if (pageHeightEl) pageHeightEl.value = String((source.page && source.page.height) || DEFAULT_LAYOUT.page.height);
     }
 
+    const measureMm = document.getElementById('measureMm');
+    const measureResult = document.getElementById('measureResult');
+    if (measureMm && measureResult) {
+      measureMm.addEventListener('input', function () {
+        measureResult.textContent = describeMeasurement(measureMm.value);
+      });
+    }
+
     const layoutPresetSelect = document.getElementById('layoutPreset');
     if (layoutPresetSelect) {
       BANK_PRESETS.forEach((preset) => {
@@ -1877,6 +1903,7 @@
     findBankPreset,
     topFromBaseline,
     withStars,
+    mmToLayoutInches,
     STORAGE_KEY,
   };
 });
