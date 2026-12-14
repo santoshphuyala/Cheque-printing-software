@@ -31,11 +31,11 @@ Cheque layouts vary by bank and cheque stock. Before printing on a real cheque l
 
 1. Open **Print Layout Settings (per bank)**.
 2. Select the layout profile (default or a specific bank).
-3. Adjust top/left/right/width/font-size values (in inches) for Date, Payee, Amount in Words, Amount, and A/C Payee mark.
+3. Adjust cheque page size and field positions/sizes (in inches) for Date, Payee, Amount in Words, Amount, and A/C Payee mark.
 4. Click **Save Layout Profile**.
 5. Do a test print on plain paper and align it against the cheque leaf.
 
-The printable area is fixed to **8.5 in × 3.5 in**.
+Default cheque page size is **7.5 in × 3.5 in (190.5 mm × 88.9 mm)**, per Nepal Rastra Bank cheque standards/specifications. You can change the size per layout profile if your cheque leaf differs.
 
 ## Data & privacy
 
