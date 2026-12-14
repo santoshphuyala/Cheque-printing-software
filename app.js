@@ -1630,7 +1630,7 @@
       loadSampleBtn.addEventListener('click', function () {
         const ok = window.confirm('Load sample cheque data? This will replace your current cheque records in this browser.');
         if (!ok) return;
-        state = sampleState();
+        state = Object.assign(sampleState(), { printer: state.printer });
         window.__chequeAppState = state;
         editIndex = null;
         persist();
