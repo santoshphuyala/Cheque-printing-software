@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Cheque Printing Software - Nepali Banks</title>
+    <title>Cheque Printer</title>
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet" crossorigin="anonymous">
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
@@ -183,42 +183,37 @@
         }
 
         @media print {
-            body.printing-cheques,
-            body.printing-cheques .container {
+            body.printing-cheques {
                 margin: 0 !important;
                 padding: 0 !important;
-                max-width: none !important;
+                background: #fff !important;
+                min-height: 0 !important;
+                height: auto !important;
             }
 
-            body.printing-cheques * {
-                visibility: hidden !important;
-            }
-
-            body.printing-cheques .cheque-print-root,
-            body.printing-cheques .cheque-print-root * {
-                visibility: visible !important;
+            /* Hide the app UI completely so it does not create extra printed pages. */
+            body.printing-cheques .container {
+                display: none !important;
             }
 
             body.printing-cheques .cheque-print-root {
                 display: block !important;
-                position: absolute;
-                top: 0;
-                left: 0;
-                width: 8.5in;
-                margin: 0;
-                padding: 0;
-                background: #fff;
+                position: static !important;
+                margin: 0 !important;
+                padding: 0 !important;
+                background: #fff !important;
             }
 
             body.printing-cheques .cheque-page {
                 display: block;
                 position: relative;
-                width: 8.5in;
-                height: 3.5in;
                 margin: 0;
                 padding: 0;
+                overflow: hidden;
                 page-break-after: always;
                 break-after: page;
+                page-break-inside: avoid;
+                break-inside: avoid;
             }
 
             body.printing-cheques .cheque-page:last-child {
@@ -227,18 +222,17 @@
             }
 
             body.printing-cheques .cheque {
-                width: 8.5in;
-                height: 3.5in;
+                position: relative;
                 margin: 0;
-                padding: 10px;
+                padding: 0;
+                overflow: hidden;
             }
         }
     </style>
 </head>
 <body>
     <div class="container">
-        <h1 class="text-center mb-2">Cheque Printing Software</h1>
-        <p class="text-center text-muted mb-2">Concept and Design by Santosh Phuyal</p>
+        <h1 class="text-center mb-2">Cheque Printer</h1>
         <p class="text-center small-note mb-4">Records are stored locally in this browser only. Verify cheque alignment with a test print before using real cheque leaves.</p>
 
         <!-- Cheque Form -->
@@ -350,8 +344,8 @@
             <details>
                 <summary class="h5 text-primary mb-0" style="cursor:pointer;">Print Layout Settings (per bank)</summary>
                 <p class="small-note mt-3 mb-3">
-                    Cheque layouts vary by bank. Adjust field positions (in inches) for your cheque stock, save the profile, then run a test print.
-                    Leave a value blank to use the default. The print area is 8.5" × 3.5".
+                    Cheque layouts vary by bank. Adjust page size and field positions (in inches) for your cheque leaf, save the profile, then run a test print.
+                    Leave field values blank to use the default.
                 </p>
 
                 <div class="row mb-3">
@@ -361,7 +355,16 @@
                             <option value="__default__">Default (all banks)</option>
                         </select>
                     </div>
+                    <div class="col-md-3">
+                        <label for="layout_page_width" class="form-label">Cheque width (in)</label>
+                        <input class="form-control" id="layout_page_width" type="number" step="0.05" min="1" value="8.5">
+                    </div>
+                    <div class="col-md-3">
+                        <label for="layout_page_height" class="form-label">Cheque height (in)</label>
+                        <input class="form-control" id="layout_page_height" type="number" step="0.05" min="1" value="3.5">
+                    </div>
                 </div>
+                <p class="small-note mb-3">Common Nepali cheque sizes vary by bank (e.g. around 8.0–8.5 in wide and 3.0–3.7 in high). Measure your cheque leaf and set the exact size here.</p>
 
                 <div class="layout-grid">
                     <fieldset class="layout-fieldset">

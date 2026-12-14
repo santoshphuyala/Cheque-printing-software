@@ -13,6 +13,9 @@ const {
   formatDateDisplay,
   sanitizeForCell,
   roundMoney,
+  getLayout,
+  getPageSize,
+  DEFAULT_LAYOUT,
 } = require('./app.js');
 
 test('numberToWords uses Indian/Nepali grouping', () => {
@@ -124,4 +127,20 @@ test('roundMoney rounds to 2 decimals', () => {
   assert.equal(roundMoney(1.005), 1.01);
   assert.equal(roundMoney('5000.50'), 5000.5);
   assert.equal(Number.isNaN(roundMoney('x')), true);
+});
+
+test('getPageSize returns default cheque size and respects per-bank overrides', () => {
+  assert.deepEqual(getPageSize({}, null), { width: 8.5, height: 3.5 });
+  assert.deepEqual(getPageSize({ __default__: { page: { width: 8.0, height: 3.25 } } }, null), { width: 8.0, height: 3.25 });
+  assert.deepEqual(getPageSize({ 'Nabil Bank': { page: { width: 7.8, height: 3.2 } } }, 'Nabil Bank'), { width: 7.8, height: 3.2 });
+  // invalid values fall back to defaults
+  assert.deepEqual(getPageSize({ 'Nabil Bank': { page: { width: 0, height: -1 } } }, 'Nabil Bank'), { width: 8.5, height: 3.5 });
+});
+
+test('getLayout preserves default page size and merges field overrides', () => {
+  const layout = getLayout({ __default__: { date: { top: 1.1 }, page: { width: 8.0, height: 3.4 } } }, null);
+  assert.equal(layout.date.top, 1.1);
+  assert.equal(layout.date.left, null);
+  assert.equal(layout.date.right, 0.5);
+  assert.deepEqual(layout.page, { width: 8.0, height: 3.4 });
 });
