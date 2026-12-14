@@ -130,11 +130,12 @@ test('roundMoney rounds to 2 decimals', () => {
 });
 
 test('getPageSize returns default cheque size and respects per-bank overrides', () => {
-  assert.deepEqual(getPageSize({}, null), { width: 8.5, height: 3.5 });
+  // NRB standard: 7.5in x 3.5in (190.5mm x 88.9mm)
+  assert.deepEqual(getPageSize({}, null), { width: 7.5, height: 3.5 });
   assert.deepEqual(getPageSize({ __default__: { page: { width: 8.0, height: 3.25 } } }, null), { width: 8.0, height: 3.25 });
   assert.deepEqual(getPageSize({ 'Nabil Bank': { page: { width: 7.8, height: 3.2 } } }, 'Nabil Bank'), { width: 7.8, height: 3.2 });
-  // invalid values fall back to defaults
-  assert.deepEqual(getPageSize({ 'Nabil Bank': { page: { width: 0, height: -1 } } }, 'Nabil Bank'), { width: 8.5, height: 3.5 });
+  // invalid values fall back to NRB defaults
+  assert.deepEqual(getPageSize({ 'Nabil Bank': { page: { width: 0, height: -1 } } }, 'Nabil Bank'), { width: 7.5, height: 3.5 });
 });
 
 test('getLayout preserves default page size and merges field overrides', () => {
