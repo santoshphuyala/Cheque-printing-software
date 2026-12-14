@@ -1,0 +1,127 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+
+const {
+  numberToWords,
+  formatAmount,
+  isValidAmount,
+  normalizeCheque,
+  validateCheque,
+  computeBalancesAfterAdd,
+  computeBalancesAfterEdit,
+  computeBalancesAfterDelete,
+  formatDateDisplay,
+  sanitizeForCell,
+  roundMoney,
+} = require('./app.js');
+
+test('numberToWords uses Indian/Nepali grouping', () => {
+  assert.equal(numberToWords(0), 'Zero Rupees Only');
+  assert.equal(numberToWords(0.5), 'Zero Rupees and 50/100 Only');
+  assert.equal(numberToWords(1), 'One Rupee and 00/100 Only');
+  assert.equal(numberToWords(12), 'Twelve Rupees and 00/100 Only');
+  assert.equal(numberToWords(100), 'One Hundred Rupees and 00/100 Only');
+  assert.equal(numberToWords(999), 'Nine Hundred Ninety Nine Rupees and 00/100 Only');
+  assert.equal(numberToWords(1000), 'One Thousand Rupees and 00/100 Only');
+  assert.equal(numberToWords(10000), 'Ten Thousand Rupees and 00/100 Only');
+  assert.equal(numberToWords(100000), 'One Lakh Rupees and 00/100 Only');
+  assert.equal(numberToWords(999999), 'Nine Lakh Ninety Nine Thousand Nine Hundred Ninety Nine Rupees and 00/100 Only');
+  assert.equal(numberToWords(1000000), 'Ten Lakh Rupees and 00/100 Only');
+  assert.equal(numberToWords(10000000), 'One Crore Rupees and 00/100 Only');
+  assert.equal(
+    numberToWords(12345678.9),
+    'One Crore Twenty Three Lakh Forty Five Thousand Six Hundred Seventy Eight Rupees and 90/100 Only'
+  );
+  assert.equal(numberToWords(5000.5), 'Five Thousand Rupees and 50/100 Only');
+  assert.equal(numberToWords(1.5), 'One Rupee and 50/100 Only');
+});
+
+test('numberToWords rejects invalid/negative values', () => {
+  assert.equal(numberToWords(-50), '');
+  assert.equal(numberToWords(NaN), '');
+  assert.equal(numberToWords(Infinity), '');
+  assert.equal(numberToWords('not-a-number'), '');
+});
+
+test('formatAmount and isValidAmount', () => {
+  assert.equal(formatAmount(10), '10.00');
+  assert.equal(formatAmount('5000.5'), '5000.50');
+  assert.equal(isValidAmount(0), false);
+  assert.equal(isValidAmount(-1), false);
+  assert.equal(isValidAmount('0.01'), true);
+  assert.equal(isValidAmount('abc'), false);
+});
+
+test('normalizeCheque trims and formats', () => {
+  const c = normalizeCheque({ bankName: ' Nabil ', payee: ' John ', amount: '100', date: '2025-01-02', chequeType: 'Bearer', ifsc: '', accountNo: '', chequeNo: '' });
+  assert.equal(c.bankName, 'Nabil');
+  assert.equal(c.payee, 'John');
+  assert.equal(c.amount, '100.00');
+  assert.equal(c.ifsc, '');
+});
+
+test('validateCheque rejects missing/invalid fields', () => {
+  const bad = validateCheque(normalizeCheque({ bankName: '', payee: '', amount: '0', date: '', chequeType: 'Bearer' }));
+  assert.equal(bad.ok, false);
+  assert.ok(bad.errors.some(e => e.toLowerCase().includes('bank')));
+  assert.ok(bad.errors.some(e => e.toLowerCase().includes('payee')));
+  assert.ok(bad.errors.some(e => e.toLowerCase().includes('amount')));
+  assert.ok(bad.errors.some(e => e.toLowerCase().includes('date')));
+
+  const good = validateCheque(normalizeCheque({ bankName: 'Nabil', payee: 'Jane', amount: '10.50', date: '2025-01-02', chequeType: 'Bearer' }));
+  assert.equal(good.ok, true);
+});
+
+test('computeBalancesAfterAdd deducts once for new and existing banks', () => {
+  const b1 = computeBalancesAfterAdd({}, 'Nabil', 15000, 5000.5);
+  assert.equal(b1['Nabil'], 9999.5);
+
+  const b2 = computeBalancesAfterAdd(b1, 'Nabil', 15000, 3000.25);
+  assert.equal(b2['Nabil'], 6999.25);
+});
+
+test('computeBalancesAfterEdit restores old amount and deducts new amount once', () => {
+  // Regression: old code double-deducted on edit.
+  const starting = { 'Nabil Bank': 10000 }; // 15000 opening minus original 5000
+  const oldCheque = { bankName: 'Nabil Bank', amount: '5000.00' };
+  const newCheque = { bankName: 'Nabil Bank', amount: '3000.00' };
+  const next = computeBalancesAfterEdit(starting, oldCheque, newCheque);
+  assert.equal(next['Nabil Bank'], 12000);
+});
+
+test('computeBalancesAfterEdit handles bank change', () => {
+  const starting = { 'Nabil Bank': 10000, 'Sanima Bank': 8000 };
+  const oldCheque = { bankName: 'Nabil Bank', amount: '5000.00' };
+  const newCheque = { bankName: 'Sanima Bank', amount: '2000.00' };
+  const next = computeBalancesAfterEdit(starting, oldCheque, newCheque);
+  assert.equal(next['Nabil Bank'], 15000);
+  assert.equal(next['Sanima Bank'], 6000);
+});
+
+test('computeBalancesAfterDelete restores amount', () => {
+  const starting = { 'Nabil Bank': 10000 };
+  const cheque = { bankName: 'Nabil Bank', amount: '5000.00' };
+  const next = computeBalancesAfterDelete(starting, cheque);
+  assert.equal(next['Nabil Bank'], 15000);
+});
+
+test('formatDateDisplay formats ISO dates for cheque display', () => {
+  assert.equal(formatDateDisplay('2025-04-08'), '08-04-2025');
+  assert.equal(formatDateDisplay(''), '');
+  assert.equal(formatDateDisplay('not-a-date'), 'not-a-date');
+});
+
+test('sanitizeForCell prevents spreadsheet formula injection', () => {
+  assert.equal(sanitizeForCell('=SUM(A1:A2)'), "'=SUM(A1:A2)");
+  assert.equal(sanitizeForCell('+cmd'), "'+cmd");
+  assert.equal(sanitizeForCell('-1+1'), "'-1+1");
+  assert.equal(sanitizeForCell('@foo'), "'@foo");
+  assert.equal(sanitizeForCell('Normal Name'), 'Normal Name');
+  assert.equal(sanitizeForCell(123), '123');
+});
+
+test('roundMoney rounds to 2 decimals', () => {
+  assert.equal(roundMoney(1.005), 1.01);
+  assert.equal(roundMoney('5000.50'), 5000.5);
+  assert.equal(Number.isNaN(roundMoney('x')), true);
+});
