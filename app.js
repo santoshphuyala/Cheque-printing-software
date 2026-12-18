@@ -800,6 +800,8 @@
   // rotate: 0 = the cheque lies across the sheet (normal). 90 = the cheque is drawn sideways,
   // for printers that will only take a leaf with its short side leading.
   const PRINTER_ROTATIONS = [0, 90];
+  // Height taken off each printed page box so it can never equal or exceed the page box.
+  const PAGE_SLACK_IN = 0.01;
   const DEFAULT_PRINTER = { paper: 'A4', align: 'center', offsetX: 0, offsetY: 0, rotate: 0 };
 
   function normalizePrinter(printer) {
@@ -833,6 +835,18 @@
     if (p.align === 'center') left = (sheet.width - footW) / 2;
     else if (p.align === 'right') left = sheet.width - footW;
     return { width: sheet.width, height: sheet.height, css: sheet.css, left: r(left + p.offsetX), top: r(p.offsetY), rotate: p.rotate };
+  }
+
+  /**
+   * Height a printed page box needs: just tall enough for the ink (the leaf's extent below the
+   * sheet's top edge), never more than the sheet itself. Keeping it short is what stops a
+   * blank page when the print dialog's paper is smaller than the app's sheet.
+   */
+  function printedPageBoxHeight(pagePlan) {
+    const extent = pagePlan.sheet.rotate === 90 ? pagePlan.pageSize.width : pagePlan.pageSize.height;
+    const inkBottom = Number(pagePlan.sheet.top) + Number(extent);
+    const max = Number(pagePlan.sheet.height) - PAGE_SLACK_IN;
+    return Math.round(Math.max(0.1, Math.min(inkBottom, max)) * 1000) / 1000;
   }
 
   /**
@@ -961,10 +975,19 @@
         dateCheck: resolveChequeDate(item.cheque.date, item.cheque.dateMode),
       });
     });
+    // Chromium emits a break when a named-page run ends and the document returns to the
+    // default page name, which shows up as an extra blank page at the end of the job. One
+    // sheet size needs no named pages at all: the unnamed @page below covers it.
+    const sheetCssList = Object.keys(sizeNames);
+    const namedSheets = sheetCssList.length > 1;
+    if (!namedSheets) pages.forEach((page) => { page.pageName = null; });
     return {
       printer: p,
       pages,
-      pageRules: Object.keys(sizeNames).map((css) => '@page ' + sizeNames[css] + ' { size: ' + css + '; margin: 0; }'),
+      namedSheets,
+      pageRules: namedSheets
+        ? sheetCssList.map((css) => '@page ' + sizeNames[css] + ' { size: ' + css + '; margin: 0; }')
+        : [],
       fallbackCss: pages.length ? pages[0].sheet.css : 'A4 portrait',
     };
   }
@@ -2152,7 +2175,12 @@
         built.warnings.forEach((w) => warnings.push(w));
         const pageEl = built.page;
         pageEl.style.width = pagePlan.sheet.width + 'in';
-        pageEl.style.height = pagePlan.sheet.height + 'in';
+        // Size the page box to the ink, not to the paper. A box as tall as the sheet spills a
+        // blank page whenever the paper in the print dialog is even slightly shorter than the
+        // sheet the app assumed (Letter instead of A4, or a driver that reports smaller
+        // margins). The cheque only occupies `top .. top + leaf extent`, so the box needs no
+        // more than that, and it then fits any paper the dialog hands us.
+        pageEl.style.height = printedPageBoxHeight(pagePlan) + 'in';
         const chequeEl = pageEl.querySelector('.cheque');
         const place = pagePlan.placement;
         chequeEl.style.position = place.position;
@@ -2162,7 +2190,7 @@
           chequeEl.style.transformOrigin = place.transformOrigin;
           chequeEl.style.transform = place.transform;
         }
-        pageEl.style.setProperty('page', pagePlan.pageName);
+        if (pagePlan.pageName) pageEl.style.setProperty('page', pagePlan.pageName);
         printableArea.appendChild(pageEl);
       });
 
@@ -2752,6 +2780,7 @@
     getPrintSheet,
     validateLayout,
     buildPrintPlan,
+    printedPageBoxHeight,
     chequePlacement,
     pushRecentPayee,
     normalizeRecentPayees,

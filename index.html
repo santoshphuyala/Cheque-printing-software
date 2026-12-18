@@ -290,7 +290,9 @@
             }
 
             body.printing-cheques .cheque-print-root {
-                display: block !important;
+                /* flow-root keeps the page boxes from collapsing their margins into the
+                   page box, which is one of the ways a stray blank page appears. */
+                display: flow-root !important;
                 position: static !important;
                 margin: 0 !important;
                 padding: 0 !important;
@@ -303,10 +305,15 @@
                 margin: 0;
                 padding: 0;
                 overflow: hidden;
-                page-break-after: always;
-                break-after: page;
                 page-break-inside: avoid;
                 break-inside: avoid;
+            }
+
+            /* Break between pages only. The last page deliberately has no break declared at
+               all, so it cannot spill a blank page, whatever the engine does with :last-child. */
+            body.printing-cheques .cheque-page:not(:last-child) {
+                page-break-after: always;
+                break-after: page;
             }
 
             body.printing-cheques .cheque-page:last-child {
