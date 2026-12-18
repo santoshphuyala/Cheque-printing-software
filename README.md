@@ -34,6 +34,9 @@ the exact position of the leaf, and export records to PDF/Excel.
   saved to the layout profile, so the printed leaf follows the preview.
 - 8-box (`DDMMYYYY`) and 6-box (`DDMMYY`) date leaves, plus `DD-MM-YY`/`DD/MM/YY` text dates.
 - The app version is shown in the header, so it is obvious which build a browser has cached.
+- Optional **desktop installers** (Windows setup, macOS dmg, Linux AppImage/deb) built from the
+  same files in CI — see [Desktop app](#desktop-app-optional). The browser version is unchanged
+  and remains the reference for print output.
 - Layout validation before saving/printing: date boxes that do not match the date format,
   fields that fall outside the leaf, and a leaf that is wider than the paper are all flagged.
 - Duplicate cheque-number warnings per bank, and a "Printed" stamp recorded for every cheque
@@ -87,6 +90,45 @@ Set this once in **Print Layout Settings → Printer paper**:
 
 Expand **Which print options to choose (guide)** under Printer paper for feed diagrams, a
 printer-type table, the exact browser print dialog settings and a troubleshooting table.
+
+## Desktop app (optional)
+
+The web app is the reference implementation, and it needs no install. If you would rather have
+a desktop shortcut than a browser tab, the same files are wrapped in a thin Electron shell:
+
+- **Download** the installer from the **Actions → Desktop installers** run (artifacts named
+  `windows-setup`, `macos`, `linux`) or from a `v*` release, which carries all three.
+- **Windows** — `Cheque-Printer-Setup-<version>.exe`, a normal NSIS installer (choose the
+  folder, desktop shortcut, uninstall entry). It is **not code-signed**, so SmartScreen shows
+  "Windows protected your PC": *More info → Run anyway*.
+- **macOS** — `Cheque-Printer-<version>-<arch>.dmg`. Unsigned, so the first launch needs
+  right-click → **Open**.
+- **Linux** — `.AppImage` (make it executable, run it) or the `.deb`.
+
+What the shell changes and what it does not:
+
+- The page is served from a custom `app://` origin rather than `file://`, so `localStorage`
+  (your records, layouts, balances) works exactly as in a browser **and persists between
+  launches**. Records live in the app's user-data folder, so keep using **Download Backup**.
+- Printing goes through Electron's print dialog. Backgrounds are on and margins are set to
+  *none* by the **File → Print Cheque…** menu item, matching the browser instructions, but the
+  dialog is the system one — always confirm with a plain-paper test print, and if a printer
+  behaves differently, print from the browser at https://santoshphuyala.github.io/Cheque-printing-software/
+  whose output is what the tests verify.
+- There is no auto-update and no telemetry: reinstall to upgrade.
+- Nothing is committed as a binary. Installers are built in CI
+  (`.github/workflows/desktop.yml`) on `windows-latest`, `ubuntu-latest` and `macos-latest`.
+
+Building them yourself:
+
+```bash
+npm install
+npm run desktop         # run the desktop window from source
+npm run desktop:smoke   # load the app, check storage survives a reload, build the print DOM
+npm run desktop:dist    # installers into dist-desktop/ (needs the host OS for its own target)
+```
+
+To cut a release with all three installers attached, push a tag: `git tag v1.1.0 && git push origin v1.1.0`.
 
 ## Print layout calibration
 
@@ -222,7 +264,10 @@ tests still run and the DOM tests are reported as skipped with a reminder to ins
 
 `app.test.js` covers amount-to-words, balances, validation, dates (AD/BS), layout merging and
 validation, print geometry, storage success/failure/corruption, backup/restore, export
-sanitisation and the BS calendar table invariants. `dom.test.js` loads the real `index.html`
+sanitisation and the BS calendar table invariants. `desktop.test.js` checks the packaging setup: that every file the page loads is in
+`build.files` (so an installer cannot ship a blank app), the installer targets and artifact
+names, the icon size, and that the Electron window is sandboxed with an `app://` origin
+registered before ready. `dom.test.js` loads the real `index.html`
 and exercises the form, filters, duplicate guard, printed stamp, layout reset, backup button
 and both destructive actions.
 
@@ -246,6 +291,10 @@ CI runs the same commands on Node 22 and 24 for every push and pull request
 - `bs-calendar.js` — Bikram Sambat calendar data and conversions (2000–2199 BS).
 - `app.test.js` — unit tests for the pure logic and storage paths.
 - `dom.test.js` — jsdom tests for the browser wiring.
+- `desktop/main.js` — the optional Electron shell: window, menu, `app://` file serving, print.
+- `desktop.test.js` — guards the packaging config (packaged files, targets, icon, sandboxing).
+- `build/icon.png`, `build/icon.ico` — app icon for the installers.
+- `.github/workflows/desktop.yml` — builds the installers on Windows, Linux and macOS.
 - `vendor/` — pinned copies of Bootstrap CSS, jsPDF, jsPDF-AutoTable and SheetJS, with licenses.
 - `package.json` — test scripts and the single dev dependency (jsdom).
 - `.github/workflows/ci.yml` — CI definition.
@@ -268,6 +317,8 @@ CI runs the same commands on Node 22 and 24 for every push and pull request
   step size is a working preference and is not saved with the layout.
 - Browser `localStorage` can be cleared by the user/browser or by "Clear site data"; download a
   backup regularly.
+- The desktop installers are unsigned (no code-signing certificate) and have no auto-update, so
+  Windows SmartScreen and macOS Gatekeeper will ask for confirmation on first launch.
 
 ## Contributing
 
