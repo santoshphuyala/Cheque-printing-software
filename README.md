@@ -67,6 +67,9 @@ Set this once in **Print Layout Settings → Printer paper**:
 - **Where the leaf is fed:** centre of the tray (most manual-feed slots), against the left
   guide, or against the right guide. Feed the leaf with its long side across the printer and
   the top edge first.
+- **Paper size mismatch:** the printed page box covers only the leaf's ink, never the whole
+  sheet, so picking a differently sized paper in the dialog (Letter instead of A4, or A4 with
+  driver margins) no longer adds a blank page — it may still shift the alignment.
 - **Leaf direction:** *Normal* draws the cheque across the sheet. *Rotated 90°* draws it
   sideways, for printers that only accept a leaf with its short side leading; the page stays
   A4 portrait and only the drawing turns. Print a plain-paper test after changing it.

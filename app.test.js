@@ -47,6 +47,7 @@ const {
   fitTextDetailed,
   validateLayout,
   buildPrintPlan,
+  printedPageBoxHeight,
   loadState,
   saveState,
   clearState,
@@ -999,4 +1000,31 @@ test('a single-sheet print job never uses named pages or a trailing break', () =
   ], { paper: 'cheque' });
   assert.equal(mixed.namedSheets, true);
   assert.equal(mixed.pageRules.length, 2);
+});
+
+test('the printed page box is sized to the ink so no paper size can spill a page', () => {
+  const cheque = normalizeCheque({ bankName: 'Nabil', payee: 'Ram', amount: '10', date: '2026-12-14' });
+  const leaf = { width: 7.5, height: 3.5 };
+
+  const a4 = buildPrintPlan([{ cheque, layout: DEFAULT_LAYOUT, pageSize: leaf }], { paper: 'A4' });
+  assert.equal(a4.pages[0].sheet.height, 11.69, 'the sheet is still A4');
+  assert.equal(printedPageBoxHeight(a4.pages[0]), 3.5, 'but the page box only covers the leaf');
+
+  // A leaf pushed down the sheet needs a taller box, still far shorter than the paper.
+  const shifted = buildPrintPlan([{ cheque, layout: DEFAULT_LAYOUT, pageSize: leaf }], { paper: 'A4', offsetY: 2 });
+  assert.equal(printedPageBoxHeight(shifted.pages[0]), 5.5);
+
+  // Rotated: the leaf's 7.5in width becomes its vertical extent.
+  const turned = buildPrintPlan([{ cheque, layout: DEFAULT_LAYOUT, pageSize: leaf }], { paper: 'A4', rotate: 90 });
+  assert.equal(printedPageBoxHeight(turned.pages[0]), 7.5);
+  const wideTurned = buildPrintPlan([{ cheque, layout: DEFAULT_LAYOUT, pageSize: { width: 8, height: 3.5 } }], { paper: 'A4', rotate: 90 });
+  assert.equal(printedPageBoxHeight(wideTurned.pages[0]), 8);
+
+  // Cheque-size paper: the page is the leaf, so stay a hair under it.
+  const custom = buildPrintPlan([{ cheque, layout: DEFAULT_LAYOUT, pageSize: leaf }], { paper: 'cheque' });
+  assert.equal(printedPageBoxHeight(custom.pages[0]), 3.49);
+
+  // A leaf that runs off the sheet is capped at the sheet, never beyond it.
+  const tooTall = buildPrintPlan([{ cheque, layout: DEFAULT_LAYOUT, pageSize: { width: 7.5, height: 12 } }], { paper: 'A4' });
+  assert.equal(printedPageBoxHeight(tooTall.pages[0]), 11.68);
 });

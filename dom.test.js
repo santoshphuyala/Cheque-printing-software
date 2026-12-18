@@ -728,8 +728,9 @@ domTest('printed pages are one per cheque, slightly shorter than the sheet, with
   assert.equal(pages.length, 2, 'one page per cheque, no extra blank page');
   assert.equal(doc.getElementById('printableArea').children.length, 2, 'nothing else is left in the print area');
   pages.forEach((page) => {
-    // 11.69in sheet minus the 0.01in slack: never exactly the page height.
-    assert.equal(page.style.height, '11.68in');
+    // The box covers the ink only (a 3.5in leaf at the top of the sheet), so it fits any paper
+    // the print dialog uses — that is what keeps a blank page from being appended.
+    assert.equal(page.style.height, '3.5in');
     assert.equal(page.style.getPropertyValue('page'), '', 'no named page for a single-sheet job');
     assert.equal(page.style.breakAfter || '', '', 'breaks come from CSS, only between pages');
   });

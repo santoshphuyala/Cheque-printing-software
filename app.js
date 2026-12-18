@@ -838,6 +838,18 @@
   }
 
   /**
+   * Height a printed page box needs: just tall enough for the ink (the leaf's extent below the
+   * sheet's top edge), never more than the sheet itself. Keeping it short is what stops a
+   * blank page when the print dialog's paper is smaller than the app's sheet.
+   */
+  function printedPageBoxHeight(pagePlan) {
+    const extent = pagePlan.sheet.rotate === 90 ? pagePlan.pageSize.width : pagePlan.pageSize.height;
+    const inkBottom = Number(pagePlan.sheet.top) + Number(extent);
+    const max = Number(pagePlan.sheet.height) - PAGE_SLACK_IN;
+    return Math.round(Math.max(0.1, Math.min(inkBottom, max)) * 1000) / 1000;
+  }
+
+  /**
    * CSS transform that draws a cheque of `pageSize` at (left, top) on its sheet.
    * A 90 degree rotation is taken about the element's top-left corner, which moves the drawing
    * up and to the left of the origin, so the translation adds the leaf height back.
@@ -2163,10 +2175,12 @@
         built.warnings.forEach((w) => warnings.push(w));
         const pageEl = built.page;
         pageEl.style.width = pagePlan.sheet.width + 'in';
-        // A box exactly as tall as the sheet (Letter is exactly 11in, cheque-size paper is
-        // exactly the leaf) plus break-inside:avoid can overflow by a rounding hair and push a
-        // blank page. Keeping it 0.01in short removes that edge without moving any field.
-        pageEl.style.height = (pagePlan.sheet.height - PAGE_SLACK_IN) + 'in';
+        // Size the page box to the ink, not to the paper. A box as tall as the sheet spills a
+        // blank page whenever the paper in the print dialog is even slightly shorter than the
+        // sheet the app assumed (Letter instead of A4, or a driver that reports smaller
+        // margins). The cheque only occupies `top .. top + leaf extent`, so the box needs no
+        // more than that, and it then fits any paper the dialog hands us.
+        pageEl.style.height = printedPageBoxHeight(pagePlan) + 'in';
         const chequeEl = pageEl.querySelector('.cheque');
         const place = pagePlan.placement;
         chequeEl.style.position = place.position;
@@ -2766,6 +2780,7 @@
     getPrintSheet,
     validateLayout,
     buildPrintPlan,
+    printedPageBoxHeight,
     chequePlacement,
     pushRecentPayee,
     normalizeRecentPayees,
