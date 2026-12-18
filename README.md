@@ -6,6 +6,8 @@ A small, browser-based cheque printing helper. It lets you record cheque details
 amount-in-words (Indian/Nepali numbering system), print a cheque overlay on a plain sheet at
 the exact position of the leaf, and export records to PDF/Excel.
 
+**Developed by [Santosh Phuyal](https://github.com/santoshphuyala).** © 2026 Santosh Phuyal, MIT licensed.
+
 > **Status:** client-side app with no backend. Data lives in this browser's `localStorage`,
 > and everything (including Bootstrap, jsPDF and SheetJS) is served from this repository, so
 > the app works fully offline.
@@ -337,7 +339,20 @@ Small repository, low ceremony: keep the pure helpers in `app.js` free of DOM ac
 test for anything that touches money, dates, storage or print geometry, and run `npm test`
 before opening a pull request.
 
+## Author and credits
+
+**Santosh Phuyal** — developer and maintainer.
+
+- App, print pipeline, layout calibration and this desktop build: Santosh Phuyal.
+- Feature ideas for *Nudge all text* and *Nudge one field* came from
+  [nhustak/check-printer](https://github.com/nhustak/check-printer) (MIT); the implementation here
+  is written for Nepali leaves and shares no code with it.
+- Nepali reference material: [mis.ac/cheque_printer](https://mis.ac/cheque_printer/) and the
+  cheque dimensions published by Nepal Rastra Bank.
+- Bundled libraries (Bootstrap, jsPDF, jsPDF-AutoTable, SheetJS, jsdom, Tauri) keep their own
+  licenses — see `vendor/licenses/`.
+
 ## License
 
-MIT — see [LICENSE](LICENSE). Bundled third-party assets keep their own licenses
-(`vendor/licenses/`).
+MIT © 2026 Santosh Phuyal — see [LICENSE](LICENSE). Bundled third-party assets keep their own
+licenses (`vendor/licenses/`).

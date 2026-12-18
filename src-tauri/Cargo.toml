@@ -1,8 +1,8 @@
 [package]
 name = "cheque-printer"
-version = "1.2.0"
+version = "1.2.1"
 description = "Offline cheque printing for Nepali banks"
-authors = ["Santosh Phuyala"]
+authors = ["Santosh Phuyal"]
 license = "MIT"
 edition = "2021"
 rust-version = "1.77"

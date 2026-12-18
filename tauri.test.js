@@ -169,3 +169,37 @@ test('Electron is completely gone, so the download stays small', () => {
   assert.match(ignore, /^src-tauri\/target\/$/m);
   assert.match(ignore, /^smoke-report\.json$/m);
 });
+
+test('the developer and copyright credit ships with every build', () => {
+  const NAME = 'Santosh Phuyal';
+
+  // Licence is the legal credit; the metadata is the visible one in installers and OS dialogs.
+  const licence = fs.readFileSync(path.join(ROOT, 'LICENSE'), 'utf8');
+  assert.match(licence, new RegExp('Copyright \\(c\\) 2026 ' + NAME));
+
+  assert.equal(pkg.author.name, NAME, 'package.json author');
+  assert.match(fs.readFileSync(path.join(ROOT, 'src-tauri', 'Cargo.toml'), 'utf8'),
+    new RegExp('authors = \\["' + NAME + '"\\]'), 'Cargo.toml author');
+  assert.equal(config.bundle.publisher, NAME, 'installer publisher');
+  assert.match(config.bundle.copyright, new RegExp(NAME), 'installer copyright line');
+
+  // Visible in the app itself, in both the browser and the desktop window.
+  const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
+  assert.match(html, /<meta name="author" content="Santosh Phuyal">/);
+  const footer = html.slice(html.indexOf('<footer'), html.indexOf('</footer>'));
+  assert.match(footer, /developed by <strong>Santosh Phuyal<\/strong>/);
+  assert.match(footer, /&copy; 2026 Santosh Phuyal/);
+
+  // The footer lives inside .container, which the print stylesheet hides: credit never prints
+  // on a cheque.
+  assert.ok(html.indexOf('<footer class="app-footer">') < html.indexOf('id="printableArea"'),
+    'the footer is inside the app shell, not the print area');
+
+  // A misspelling of the name would be a real (and public) mistake; the GitHub handle
+  // "santoshphuyala" is a URL, not the name, so only the full name is checked.
+  ['README.md', 'LICENSE', 'package.json', 'src-tauri/Cargo.toml', 'src-tauri/tauri.conf.json', 'index.html']
+    .forEach((file) => {
+      const text = fs.readFileSync(path.join(ROOT, file), 'utf8');
+      assert.equal(/Santosh Phuyala/.test(text), false, file + ' spells the name correctly');
+    });
+});
