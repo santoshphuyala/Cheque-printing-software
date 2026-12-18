@@ -9,6 +9,10 @@ const {
   formatIndianNumber,
   formatChequeAmount,
   applyDateFormat,
+  dateDigitCount,
+  normalizeNudge,
+  APP_VERSION,
+  DATE_FORMATS,
   wrapTextLines,
   fitFontSize,
   BANK_PRESETS,
@@ -1027,4 +1031,133 @@ test('the printed page box is sized to the ink so no paper size can spill a page
   // A leaf that runs off the sheet is capped at the sheet, never beyond it.
   const tooTall = buildPrintPlan([{ cheque, layout: DEFAULT_LAYOUT, pageSize: { width: 7.5, height: 12 } }], { paper: 'A4' });
   assert.equal(printedPageBoxHeight(tooTall.pages[0]), 11.68);
+});
+
+// ---------------------------------------------------------------------------
+// Nudge all text (global offset for every printed field)
+// ---------------------------------------------------------------------------
+
+test('a global nudge defaults to zero and is clamped to a sane range', () => {
+  const { DEFAULT_LAYOUT, BANK_PRESETS } = require('./app.js');
+
+  assert.deepEqual(normalizeNudge(undefined), { x: 0, y: 0 });
+  assert.deepEqual(normalizeNudge({}), { x: 0, y: 0 });
+  assert.deepEqual(normalizeNudge({ x: '0.125', y: -0.0625 }), { x: 0.125, y: -0.0625 });
+  assert.deepEqual(normalizeNudge({ x: NaN, y: 'abc' }), { x: 0, y: 0 });
+  assert.deepEqual(normalizeNudge({ x: 99, y: -99 }), { x: 2, y: -2 }, 'clamped to +/-2 in');
+  assert.deepEqual(normalizeNudge({ x: 0.123456789 }), { x: 0.1235, y: 0 }, 'rounded to 1/10000 in');
+
+  // Every presets-free layout starts unnudged, so a nudge is always an explicit choice.
+  assert.deepEqual(DEFAULT_LAYOUT.nudge, { x: 0, y: 0 });
+  BANK_PRESETS.forEach((preset) => {
+    assert.deepEqual(preset.layout.nudge, { x: 0, y: 0 }, preset.name + ' starts unnudged');
+  });
+});
+
+test('a saved nudge is merged over the bank preset without disturbing field positions', () => {
+  const { getLayout, DEFAULT_LAYOUT } = require('./app.js');
+
+  const unnudged = getLayout({}, 'Nabil Bank');
+  assert.deepEqual(unnudged.nudge, { x: 0, y: 0 });
+
+  // Only x saved: y must inherit 0 rather than go missing.
+  const partial = getLayout({ __default__: { nudge: { x: 0.1 } } }, '');
+  assert.deepEqual(partial.nudge, { x: 0.1, y: 0 });
+
+  const nudged = getLayout({ __default__: { nudge: { x: -0.25, y: 0.125 } } }, 'Nabil Bank');
+  assert.deepEqual(nudged.nudge, { x: -0.25, y: 0.125 });
+
+  // Nothing else moves: the nudge is a separate key, not baked into the field coordinates.
+  const base = getLayout({}, 'Nabil Bank');
+  ['date', 'payee', 'amountWords', 'amount', 'acPayee'].forEach((field) => {
+    assert.deepEqual(nudged[field], base[field], field + ' keeps its calibrated position');
+  });
+});
+
+test('the app reports a version so a user can tell which build they are running', () => {
+  assert.match(APP_VERSION, /^\d{4}\.\d{2}\.\d{2}$/);
+});
+
+// ---------------------------------------------------------------------------
+// Date boxes: some Nepali leaves have 6 boxes, not 8
+// ---------------------------------------------------------------------------
+
+test('date formats cover 6-box leaves as well as 8-box leaves', () => {
+  assert.equal(dateDigitCount('DDMMYYYY'), 8);
+  assert.equal(dateDigitCount('DDMMYY'), 6);
+  assert.equal(dateDigitCount('DD-MM-YYYY'), 8);
+  assert.equal(dateDigitCount('DD/MM/YY'), 6);
+  assert.equal(dateDigitCount(undefined), 8, 'an unknown format falls back to 8 boxes');
+
+  assert.equal(applyDateFormat('17-12-2026', 'DDMMYY'), '171226', 'the century is dropped for 6 boxes');
+  assert.equal(applyDateFormat('17-12-2026', 'DD-MM-YY'), '17-12-26');
+  assert.equal(applyDateFormat('17-12-2026', 'DD/MM/YY'), '17/12/26');
+  assert.equal(applyDateFormat('17-12-2026', 'DDMMYYYY'), '17122026');
+  assert.equal(applyDateFormat('17-12-2026', 'DD-MM-YYYY'), '17-12-2026', 'the default format is unchanged');
+
+  DATE_FORMATS.forEach((format) => {
+    const printed = applyDateFormat('17-12-2026', format);
+    assert.equal(printed.length, dateDigitCount(format) + (format.length - dateDigitCount(format)),
+      format + ' prints the expected number of characters');
+  });
+});
+
+test('layout validation counts the boxes the chosen date format actually uses', () => {
+  const { validateLayout, DEFAULT_LAYOUT, DEFAULT_PRINTER } = require('./app.js');
+  const clone = () => JSON.parse(JSON.stringify(DEFAULT_LAYOUT));
+
+  // 6 boxes of 0.25 in starting at 6.4 in: 1.5 in of boxes on a 7.5 in leaf fits.
+  const six = clone();
+  six.date.format = 'DDMMYY';
+  six.date.boxWidth = 0.25;
+  six.date.left = 5.9; // 5.9 + 6 x 0.25 = 7.4 in, inside a 7.5 in leaf
+  assert.equal(validateLayout(six, DEFAULT_PRINTER).ok, true, '6 boxes fit');
+
+  // The same geometry with 8 boxes (2 in) would run past the edge - proof the count is used.
+  const eight = clone();
+  eight.date.format = 'DDMMYYYY';
+  eight.date.boxWidth = 0.25;
+  eight.date.left = 5.9; // 5.9 + 8 x 0.25 = 7.9 in, past the 7.5 in edge
+  const eightCheck = validateLayout(eight, DEFAULT_PRINTER);
+  assert.equal(eightCheck.ok, false);
+  assert.match(eightCheck.warnings.join(' '), /8 × 0\.250 in/);
+
+  // A format with separators cannot fill one character per box.
+  const spaced = clone();
+  spaced.date.format = 'DD/MM/YY';
+  spaced.date.boxWidth = 0.25;
+  const spacedCheck = validateLayout(spaced, DEFAULT_PRINTER);
+  assert.equal(spacedCheck.ok, false);
+  assert.match(spacedCheck.warnings.join(' '), /plain digits/);
+});
+
+test('layout validation accounts for the nudge, so a clipped field is warned about', () => {
+  const { validateLayout, DEFAULT_LAYOUT, DEFAULT_PRINTER } = require('./app.js');
+  const clone = () => JSON.parse(JSON.stringify(DEFAULT_LAYOUT));
+
+  // Un-nudged: the default layout is clean.
+  assert.equal(validateLayout(clone(), DEFAULT_PRINTER).ok, true);
+
+  // The same layout nudged 0.5 in to the left pushes the amount in words off the leaf.
+  const leftOff = clone();
+  leftOff.amountWords.left = 0.2;
+  leftOff.nudge = { x: -0.5, y: 0 };
+  const leftCheck = validateLayout(leftOff, DEFAULT_PRINTER);
+  assert.equal(leftCheck.ok, false);
+  assert.match(leftCheck.warnings.join(' '), /off the left side of the cheque/);
+  assert.match(leftCheck.warnings.join(' '), /nudge/, 'the warning explains the nudge is the cause');
+
+  // Pushed down past the bottom edge (positive Y is downwards, as in CSS), also called out.
+  // The nudge is clamped to 2 in, so the field starts low enough to be pushed off the 3.5 in leaf.
+  const pushedDown = clone();
+  pushedDown.amountWords.top = 2;
+  pushedDown.nudge = { x: 0, y: 2 };
+  const downCheck = validateLayout(pushedDown, DEFAULT_PRINTER);
+  assert.equal(downCheck.ok, false);
+  assert.match(downCheck.warnings.join(' '), /below the bottom of the cheque/);
+
+  // A nudge that keeps everything on the leaf stays quiet.
+  const gentle = clone();
+  gentle.nudge = { x: 0.06, y: -0.06 };
+  assert.equal(validateLayout(gentle, DEFAULT_PRINTER).ok, true);
 });

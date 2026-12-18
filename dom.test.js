@@ -750,3 +750,203 @@ domTest('the print stylesheet only breaks between pages, never after the last on
     'the plain page rule must not force a break, or the last page spills a blank one');
   assert.match(printCss, /display: flow-root/, 'the print root keeps page margins from collapsing out');
 });
+
+// ---------------------------------------------------------------------------
+// Nudge all text: every printed field moves together, in preview and in print
+// ---------------------------------------------------------------------------
+
+function nudgeTransform(chequeEl) {
+  const ink = chequeEl && chequeEl.querySelector('.cheque-ink');
+  return ink ? ink.style.transform : null;
+}
+
+function storedNudge(window) {
+  const raw = window.localStorage.getItem(STORAGE_KEY);
+  if (!raw) return null;
+  const layouts = (JSON.parse(raw).layouts) || {};
+  const profile = layouts.__default__;
+  return profile && profile.nudge ? profile.nudge : null;
+}
+
+domTest('the preview renders every field inside one ink layer so a nudge moves them together', () => {
+  const { window, doc } = boot({ storage: storageWithCheques([]) });
+  fillCheque(window, { bankNameInput: '', payee: 'Ram Bahadur', amount: '1234.50' });
+
+  const chequeEl = previewCheque(window);
+  assert.ok(chequeEl, 'the preview draws a cheque');
+  const ink = chequeEl.querySelector('.cheque-ink');
+  assert.ok(ink, 'there is an ink layer');
+  // Every printed element lives in that one layer, so one transform moves all of them.
+  assert.equal(ink.querySelectorAll('.cheque-field').length, 4, 'date, payee, words and amount');
+  assert.equal(chequeEl.querySelector(':scope > .cheque-field'), null, 'no field escapes the ink layer');
+  assert.equal(nudgeTransform(chequeEl), '', 'an unnudged cheque carries no transform at all');
+
+  // The A/C Payee crossing is in the same layer, so it is nudged with everything else.
+  setValue(window, 'chequeType', 'A/c Payee');
+  const crossed = previewCheque(window);
+  assert.equal(crossed.querySelectorAll('.cheque-ink > .cheque-ac-payee').length, 1,
+    'the A/C Payee mark moves with the text');
+});
+
+domTest('the arrow buttons nudge every field and save the offset for the bank profile', async () => {
+  const { window, doc } = boot({ storage: storageWithCheques([]) });
+  fillCheque(window, { bankNameInput: '', payee: 'Ram Bahadur', amount: '1234.50' });
+
+  setValue(window, 'nudgeStep', '0.0625');
+  doc.getElementById('nudgeRight').click();
+  assert.equal(nudgeTransform(previewCheque(window)), 'translate(0.0625in, 0in)', 'the preview moves right by one step');
+
+  doc.getElementById('nudgeRight').click();
+  doc.getElementById('nudgeDown').click();
+  assert.equal(nudgeTransform(previewCheque(window)), 'translate(0.125in, 0.0625in)', 'steps accumulate and add up per axis');
+  assert.deepEqual(storedNudge(window), { x: 0.125, y: 0.0625 }, 'the offset is saved with the layout profile');
+  assert.match(doc.getElementById('nudgeRead').textContent, /X 0\.125 in, Y 0\.063 in/, 'the readout shows inches');
+  assert.match(doc.getElementById('nudgeRead').textContent, /3\.2 mm/, 'and millimetres');
+
+  // Going negative works the same way.
+  doc.getElementById('nudgeUp').click();
+  doc.getElementById('nudgeUp').click();
+  doc.getElementById('nudgeLeft').click();
+  assert.equal(nudgeTransform(previewCheque(window)), 'translate(0.0625in, -0.0625in)');
+
+  await wait(10);
+});
+
+domTest('typed X/Y inches, the zero button and arrow keys all set the same offset', async () => {
+  const { window, doc } = boot({ storage: storageWithCheques([]) });
+  fillCheque(window, { bankNameInput: '', payee: 'Ram Bahadur', amount: '1234.50' });
+
+  // Typed exact values (e.g. copied from a test print measurement).
+  const nudgeX = doc.getElementById('nudgeX');
+  const nudgeY = doc.getElementById('nudgeY');
+  nudgeX.value = '-0.25';
+  nudgeY.value = '0.5';
+  nudgeY.dispatchEvent(new window.Event('change', { bubbles: true }));
+  assert.equal(nudgeTransform(previewCheque(window)), 'translate(-0.25in, 0.5in)');
+
+  // Beyond the clamp, the value is pulled back to +/-2 in rather than printing an absurd offset.
+  nudgeX.value = '40';
+  nudgeX.dispatchEvent(new window.Event('change', { bubbles: true }));
+  assert.equal(doc.getElementById('nudgeX').value, '2.000', 'clamped and shown back to the user');
+
+  // The zero button clears it everywhere, including storage.
+  doc.getElementById('nudgeZero').click();
+  assert.equal(nudgeTransform(previewCheque(window)), '');
+  assert.equal(storedNudge(window), null, 'a zero nudge leaves no stored offset');
+
+  // Arrow keys on the panel: one step, or four with Shift.
+  const panel = doc.getElementById('nudgePanel');
+  setValue(window, 'nudgeStep', '0.03125');
+  panel.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+  assert.equal(nudgeTransform(previewCheque(window)), 'translate(0in, 0.0313in)');
+  panel.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'ArrowRight', shiftKey: true, bubbles: true }));
+  assert.equal(nudgeTransform(previewCheque(window)), 'translate(0.125in, 0.0313in)', 'Shift moves four steps');
+
+  // Typing in the X/Y boxes must not be hijacked by the arrow-key handler.
+  const before = nudgeTransform(previewCheque(window));
+  nudgeX.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true }));
+  assert.equal(nudgeTransform(previewCheque(window)), before, 'arrow keys inside the boxes are left alone');
+
+  await wait(10);
+});
+
+domTest('printing uses the same nudge the preview shows, and the profile layout keeps it', async () => {
+  const storage = storageWithCheques(
+    [{ id: 'id-nudge-1', bankName: '', payee: 'Gamma', amount: '300.00', date: '2026-12-14', chequeType: 'Bearer' }],
+    { layouts: { __default__: { nudge: { x: -0.125, y: 0.25 } } } }
+  );
+  const { window, doc } = boot({ storage });
+  fillCheque(window, { bankNameInput: '', payee: 'Gamma', amount: '300.00' });
+
+  // The saved nudge drives the preview straight after a reload.
+  assert.equal(nudgeTransform(previewCheque(window)), 'translate(-0.125in, 0.25in)');
+
+  doc.querySelectorAll('.cheque-select').forEach((box) => {
+    box.checked = true;
+    box.dispatchEvent(new window.Event('change', { bubbles: true }));
+  });
+  doc.getElementById('printSelectedBtn').click();
+  await wait(80);
+
+  const printed = Array.from(doc.querySelectorAll('#printableArea .cheque'));
+  assert.equal(printed.length, 1);
+  assert.equal(nudgeTransform(printed[0]), 'translate(-0.125in, 0.25in)',
+    'the printed leaf carries exactly the offset the preview showed');
+  assert.equal(printed[0].querySelectorAll('.cheque-ink > .cheque-field').length, 4,
+    'all four text fields sit in the nudged layer');
+
+  finishPrint(window);
+  await wait(10);
+});
+
+domTest('saving a layout profile does not wipe a calibrated nudge', async () => {
+  const storage = storageWithCheques([], { layouts: { __default__: { nudge: { x: 0.125, y: 0 } } } });
+  const { window, doc } = boot({ storage });
+
+  // Re-save the layout table (Save Layout Profile) without touching the nudge panel.
+  doc.getElementById('saveLayoutBtn').click();
+  await wait(10);
+
+  assert.deepEqual(storedNudge(window), { x: 0.125, y: 0 }, 'the nudge survives a layout save');
+
+  // And an explicit test print uses it too.
+  doc.getElementById('testPrintLayoutBtn').click();
+  await wait(80);
+  const printed = doc.querySelector('#printableArea .cheque');
+  assert.equal(inkTransformOf(printed), 'translate(0.125in, 0in)', 'a test print includes the nudge');
+
+  finishPrint(window);
+  await wait(10);
+});
+
+function inkTransformOf(chequeEl) {
+  const ink = chequeEl && chequeEl.querySelector('.cheque-ink');
+  return ink ? ink.style.transform : null;
+}
+
+domTest('the bank profile decides which nudge the preview and print use', async () => {
+  const storage = storageWithCheques([], {
+    layouts: {
+      __default__: { nudge: { x: 0.0625, y: 0 } },
+      'Nabil Bank': { nudge: { x: 0, y: 0.125 } },
+    },
+  });
+  const { window } = boot({ storage });
+
+  fillCheque(window, { bankNameInput: 'Nabil Bank', payee: 'Ram', amount: '10.00' });
+  assert.equal(nudgeTransform(previewCheque(window)), 'translate(0in, 0.125in)', 'the bank profile wins');
+
+  fillCheque(window, { bankNameInput: 'Other Bank', payee: 'Ram', amount: '10.00' });
+  assert.equal(nudgeTransform(previewCheque(window)), 'translate(0.0625in, 0in)', 'unlisted banks use the default profile');
+});
+
+// ---------------------------------------------------------------------------
+// Date boxes: 8 boxes, or 6 on leaves that carry the century
+// ---------------------------------------------------------------------------
+
+domTest('a 6-box date prints six digits in six boxes', async () => {
+  const storage = storageWithCheques([], {
+    layouts: { __default__: { date: { boxWidth: 0.25, format: 'DDMMYY', width: 1.5 } } },
+  });
+  const { window, doc } = boot({ storage });
+  fillCheque(window, { bankNameInput: '', payee: 'Ram', amount: '10.00', date: '2026-12-14' });
+
+  const boxes = Array.from(previewCheque(window).querySelectorAll('.cheque-date-box')).map((el) => el.textContent);
+  assert.equal(boxes.length, 6, 'six pre-printed boxes get six digits');
+  assert.equal(boxes.join(''), '141226', 'the century is dropped, matching the box count');
+
+  // The 8-box default is unchanged.
+  const eight = boot({ storage: storageWithCheques([], { layouts: { __default__: { date: { boxWidth: 0.25, format: 'DDMMYYYY', width: 2 } } } }) });
+  fillCheque(eight.window, { bankNameInput: '', payee: 'Ram', amount: '10.00', date: '2026-12-14' });
+  const eightBoxes = Array.from(previewCheque(eight.window).querySelectorAll('.cheque-date-box')).map((el) => el.textContent);
+  assert.equal(eightBoxes.join(''), '14122026');
+
+  await wait(10);
+});
+
+domTest('the header shows the app version so a user can tell which build they run', () => {
+  const { doc, app } = boot({ storage: storageWithCheques([]) });
+  const badge = doc.getElementById('appVersion');
+  assert.ok(badge, 'there is a version badge');
+  assert.equal(badge.textContent, 'v' + app.APP_VERSION);
+});
