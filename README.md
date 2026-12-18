@@ -150,13 +150,16 @@ npm test        # unit + DOM tests  (node --test)
 npm run lint:syntax
 ```
 
+Node **22.22+ or 24.15+** is required for the tests (jsdom's floor; Node 20 is end-of-life).
+The app itself needs no Node at all — it is plain HTML/CSS/JS.
+
 `app.test.js` covers amount-to-words, balances, validation, dates (AD/BS), layout merging and
 validation, print geometry, storage success/failure/corruption, backup/restore, export
 sanitisation and the BS calendar table invariants. `dom.test.js` loads the real `index.html`
 and exercises the form, filters, duplicate guard, printed stamp, layout reset, backup button
 and both destructive actions.
 
-CI runs the same commands on Node 20, 22 and 24 for every push and pull request
+CI runs the same commands on Node 22 and 24 for every push and pull request
 (`.github/workflows/ci.yml`).
 
 ## Project structure

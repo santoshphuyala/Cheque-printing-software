@@ -5,7 +5,7 @@
   "description": "Browser-based cheque printing helper: amount in words, per-bank print layouts, PDF/Excel export.",
   "license": "MIT",
   "engines": {
-    "node": ">=20"
+    "node": ">=22.22.2"
   },
   "scripts": {
     "test": "node --test",
