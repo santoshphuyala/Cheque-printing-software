@@ -8,11 +8,12 @@
  * This wrapper exists so CI (and a developer) gets a readable failure instead of a silent
  * non-zero exit, and so the macOS app-bundle path is handled in one place.
  */
-const { spawn } = require('node:child_process');
-const fs = require('node:fs');
-const path = require('node:path');
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-const ROOT = path.resolve(__dirname, '..');
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const REPORT = path.join(ROOT, 'smoke-report.json');
 const BOOT = path.join(ROOT, 'smoke-boot.json');
 const TIMEOUT_MS = 90000;
