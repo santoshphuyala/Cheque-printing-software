@@ -21,9 +21,11 @@ on:
 permissions:
   contents: write
 
+# Never cancel an in-flight build: a release with a missing installer is worse than a queued
+# one, and a cancellation here leaves the release half-filled.
 concurrency:
   group: desktop-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   build:
