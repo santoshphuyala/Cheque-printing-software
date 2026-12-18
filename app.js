@@ -15,6 +15,9 @@
   // Pure helpers (testable)
   // ---------------------------
 
+  // Shown in the header and the About dialog so a user can tell which build they are running.
+  const APP_VERSION = '2026.12.18';
+
   const MAX_AMOUNT = 999999999999.99;
 
   function roundMoney(value) {
@@ -377,13 +380,26 @@
     return dd + '-' + mm + '-' + d.getFullYear() + ' ' + hh + ':' + mi;
   }
 
-  const DATE_FORMATS = ['DD-MM-YYYY', 'DD/MM/YYYY', 'DDMMYYYY'];
+  // Nepali leaves use 8 pre-printed date boxes (DDMMYYYY) or 6 (DDMMYY, no century).
+  const DATE_FORMATS = ['DD-MM-YYYY', 'DD/MM/YYYY', 'DD-MM-YY', 'DD/MM/YY', 'DDMMYYYY', 'DDMMYY'];
 
-  // Apply a cheque date format to a "DD-MM-YYYY" string. DDMMYYYY suits cheques with date boxes.
+  // Number of pre-printed boxes a format fills, i.e. the digits it prints.
+  function dateDigitCount(format) {
+    const digits = String(format == null ? '' : format).replace(/[^DMY]/g, '').length;
+    return digits === 6 || digits === 8 ? digits : 8;
+  }
+
+  // Apply a cheque date format to a "DD-MM-YYYY" string. The digit-only formats suit date boxes.
   function applyDateFormat(display, format) {
     if (typeof display !== 'string' || !/^\d{2}-\d{2}-\d{4}$/.test(display)) return display;
     if (format === 'DD/MM/YYYY') return display.replace(/-/g, '/');
     if (format === 'DDMMYYYY') return display.replace(/-/g, '');
+    // 6-box leaves carry the century already, so only the last two year digits are written.
+    const dayMonth = display.slice(0, 5); // "DD-MM"
+    const year2 = display.slice(8, 10);   // "YY"
+    if (format === 'DD-MM-YY') return dayMonth + '-' + year2;
+    if (format === 'DD/MM/YY') return dayMonth.replace('-', '/') + '/' + year2;
+    if (format === 'DDMMYY') return (dayMonth + year2).replace(/-/g, '');
     return display;
   }
 
@@ -493,6 +509,20 @@
   // Text box top for a given baseline: fields use line-height 1.2, so the baseline of
   // Courier New sits 0.866em below the box top.
   const BASELINE_EM = 0.866;
+
+  // "Nudge all text": one offset that moves every printed field together, in inches.
+  // It lives in the layout profile, so it is per bank and travels in backups.
+  const NUDGE_LIMIT_IN = 2;
+  function normalizeNudge(value) {
+    const src = value && typeof value === 'object' ? value : {};
+    const clamp = (v) => {
+      const n = Number(v);
+      if (!Number.isFinite(n)) return 0;
+      const c = Math.max(-NUDGE_LIMIT_IN, Math.min(NUDGE_LIMIT_IN, n));
+      return Math.round(c * 10000) / 10000;
+    };
+    return { x: clamp(src.x), y: clamp(src.y) };
+  }
   function topFromBaseline(baselineIn, fontPx) {
     return Math.round((baselineIn - (BASELINE_EM * fontPx) / 96) * 100) / 100;
   }
@@ -509,6 +539,7 @@
     const FONT = 14;
     return {
       page: { width: 7.5, height: 3.5 },
+      nudge: { x: 0, y: 0 },
       date: {
         top: topFromBaseline(m.date.base, FONT), left: m.date.left, right: null,
         width: m.date.box ? Math.round(m.date.box * 8 * 1000) / 1000 : m.date.width,
@@ -893,6 +924,14 @@
     if (!(pageW > 0)) warnings.push('Cheque width must be greater than 0.');
     if (!(pageH > 0)) warnings.push('Cheque height must be greater than 0.');
 
+    // A global nudge moves every field, so the edge checks below are done on the nudged
+    // position: a shift that pushes text off the leaf is a clipped, unreadable cheque.
+    const nudge = normalizeNudge(layout.nudge);
+    const nudged = nudge.x !== 0 || nudge.y !== 0;
+    const nudgeNote = nudged
+      ? ' after the ' + nudge.x + ' in / ' + nudge.y + ' in nudge'
+      : '';
+
     LAYOUT_FIELDS.forEach((key) => {
       const field = layout[key] || {};
       const label = LAYOUT_FIELD_LABELS[key];
@@ -902,26 +941,40 @@
       if (Number.isFinite(left) && left < 0) warnings.push(label + ': Left must not be negative.');
       if (Number.isFinite(top) && top < 0) warnings.push(label + ': Top must not be negative.');
       if (Number.isFinite(width) && width <= 0) warnings.push(label + ': Width must be greater than 0.');
-      if (pageW > 0 && Number.isFinite(left) && Number.isFinite(width) && width > 0 && left + width > pageW + 1e-9) {
-        warnings.push(label + ': right edge (' + (left + width).toFixed(2) + ' in) is past the ' + pageW.toFixed(2) + ' in cheque edge.');
+      // With date boxes the boxes, not the field width, decide how far the date prints, so the
+      // edge check below uses the box extent (the dedicated check further down names the boxes).
+      const boxMode = key === 'date' && Number(layout.date && layout.date.boxWidth) > 0;
+      const effectiveWidth = boxMode
+        ? Number(layout.date.boxWidth) * dateDigitCount(layout.date.format)
+        : width;
+      const effLeft = Number.isFinite(left) ? left + nudge.x : NaN;
+      const effTop = Number.isFinite(top) ? top + nudge.y : NaN;
+      if (pageW > 0 && Number.isFinite(effLeft) && Number.isFinite(width) && width > 0 && effLeft + effectiveWidth > pageW + 1e-9) {
+        warnings.push(label + ': right edge (' + (effLeft + effectiveWidth).toFixed(2) + ' in' + nudgeNote + ') is past the ' + pageW.toFixed(2) + ' in cheque edge.');
       }
-      if (pageH > 0 && Number.isFinite(top) && top > pageH) warnings.push(label + ': top is below the bottom of the cheque.');
+      if (pageW > 0 && Number.isFinite(effLeft) && effLeft < 0) {
+        warnings.push(label + ': left edge (' + effLeft.toFixed(2) + ' in' + nudgeNote + ') is off the left side of the cheque.');
+      }
+      if (pageH > 0 && Number.isFinite(effTop) && effTop > pageH) {
+        warnings.push(label + ': top (' + effTop.toFixed(2) + ' in' + nudgeNote + ') is below the bottom of the cheque.');
+      }
     });
 
     // Date boxes print one character per box, so the format must be plain digits.
     const date = layout.date || {};
     const boxWidth = Number(date.boxWidth);
+    const boxes = dateDigitCount(date.format);
     if (boxWidth > 0) {
-      if (date.format && date.format !== 'DDMMYYYY') {
-        warnings.push('Date boxes need the DDMMYYYY date format; ' + date.format + ' does not fit one character per box.');
+      if (String(date.format || '').replace(/[DMY]/g, '') !== '') {
+        warnings.push('Date boxes print one character per box, so the format must be plain digits (DDMMYYYY or DDMMYY); ' + date.format + ' does not fit.');
       }
-      if (pageW > 0 && Number.isFinite(Number(date.left)) && Number(date.left) + boxWidth * 8 > pageW + 1e-9) {
-        warnings.push('Date boxes (8 × ' + boxWidth.toFixed(3) + ' in) run past the right edge of the cheque.');
+      if (pageW > 0 && Number.isFinite(Number(date.left)) && Number(date.left) + boxWidth * boxes > pageW + 1e-9) {
+        warnings.push('Date boxes (' + boxes + ' × ' + boxWidth.toFixed(3) + ' in) run past the right edge of the cheque.');
       }
     }
 
     const words = layout.amountWords || {};
-    if (Number(words.line2Width) > 0 && pageW > 0 && Number(words.left) + Number(words.line2Width) > pageW + 1e-9) {
+    if (Number(words.line2Width) > 0 && pageW > 0 && Number(words.left) + nudge.x + Number(words.line2Width) > pageW + 1e-9) {
       warnings.push('Amount in words: line 2 width runs past the right edge of the cheque.');
     }
 
@@ -1255,6 +1308,9 @@
 
   function init() {
     if (typeof document === 'undefined') return;
+
+    const appVersionEl = document.getElementById('appVersion');
+    if (appVersionEl) appVersionEl.textContent = 'v' + APP_VERSION;
 
     const form = document.getElementById('chequeForm');
     const bankNameInput = document.getElementById('bankNameInput');
@@ -1666,8 +1722,285 @@
      * shrink-to-fit, same overflow marks), scaled to fit the card, so a leaf is never risked
      * on an unchecked layout.
      */
+    // ---------------------------
+    // Nudge all text: one offset that moves every printed field together
+    // ---------------------------
+    const nudgePanel = document.getElementById('nudgePanel');
+    const nudgeStepEl = document.getElementById('nudgeStep');
+    const nudgeXEl = document.getElementById('nudgeX');
+    const nudgeYEl = document.getElementById('nudgeY');
+    const nudgeReadEl = document.getElementById('nudgeRead');
+    const nudgeProfileEl = document.getElementById('nudgeProfile');
+    const DEFAULT_NUDGE_STEP = 0.0625;
+
+    function nudgeProfileName() {
+      const typed = bankNameInput ? bankNameInput.value.trim() : '';
+      const selected = bankSelect ? bankSelect.value : '';
+      return typed || selected || '__default__';
+    }
+
+    function nudgeStepInches() {
+      const step = Number(nudgeStepEl && nudgeStepEl.value);
+      return Number.isFinite(step) && step > 0 ? step : DEFAULT_NUDGE_STEP;
+    }
+
+    function currentNudge() {
+      const profile = nudgeProfileName();
+      return normalizeNudge(getLayout(state.layouts, profile === '__default__' ? null : profile).nudge);
+    }
+
+    function nudgeInchesText(value) {
+      return (Math.abs(value) < 0.0005 ? 0 : value).toFixed(3);
+    }
+
+    function renderNudgeControls() {
+      const nudge = currentNudge();
+      const focused = typeof document.activeElement !== 'undefined' ? document.activeElement : null;
+      if (nudgeXEl && focused !== nudgeXEl) nudgeXEl.value = nudgeInchesText(nudge.x);
+      if (nudgeYEl && focused !== nudgeYEl) nudgeYEl.value = nudgeInchesText(nudge.y);
+      if (nudgeReadEl) {
+        const moved = nudge.x !== 0 || nudge.y !== 0;
+        nudgeReadEl.textContent = 'X ' + nudgeInchesText(nudge.x) + ' in, Y ' + nudgeInchesText(nudge.y) + ' in (' +
+          (nudge.x * 25.4).toFixed(1) + ' mm, ' + (nudge.y * 25.4).toFixed(1) + ' mm)' +
+          (moved ? '' : ' - no shift');
+      }
+      if (nudgeProfileEl) {
+        const profile = nudgeProfileName();
+        nudgeProfileEl.textContent = profile === '__default__' ? 'Default (all banks)' : profile;
+      }
+    }
+
+    // Store the offset on the current bank's layout profile, so it is per bank, persists,
+    // and travels in Download Backup. The rest of that profile is left untouched.
+    function setNudge(x, y) {
+      const profile = nudgeProfileName();
+      const next = normalizeNudge({ x, y });
+      const existing = state.layouts && state.layouts[profile] && typeof state.layouts[profile] === 'object'
+        ? state.layouts[profile] : {};
+      const updated = Object.assign({}, existing);
+      if (next.x === 0 && next.y === 0) delete updated.nudge;
+      else updated.nudge = next;
+      state.layouts = state.layouts || {};
+      if (Object.keys(updated).length === 0) delete state.layouts[profile];
+      else state.layouts[profile] = updated;
+      persist();
+      renderPreview();
+    }
+
+    function nudgeBy(dx, dy, multiplier) {
+      const now = currentNudge();
+      const step = nudgeStepInches() * (multiplier || 1);
+      setNudge(now.x + dx * step, now.y + dy * step);
+    }
+
+    function readTypedNudge() {
+      const now = currentNudge();
+      const read = (el, fallback) => {
+        if (!el) return fallback;
+        const raw = String(el.value).trim();
+        if (raw === '') return 0;
+        const n = Number(raw);
+        return Number.isFinite(n) ? n : fallback;
+      };
+      setNudge(read(nudgeXEl, now.x), read(nudgeYEl, now.y));
+    }
+
+    if (nudgePanel) {
+      const wire = (id, handler) => {
+        const el = document.getElementById(id);
+        if (el) el.addEventListener('click', handler);
+      };
+      wire('nudgeUp', function () { nudgeBy(0, -1); });
+      wire('nudgeDown', function () { nudgeBy(0, 1); });
+      wire('nudgeLeft', function () { nudgeBy(-1, 0); });
+      wire('nudgeRight', function () { nudgeBy(1, 0); });
+      wire('nudgeZero', function () { setNudge(0, 0); });
+      [nudgeXEl, nudgeYEl].forEach((el) => {
+        if (!el) return;
+        el.addEventListener('change', readTypedNudge);
+        el.addEventListener('blur', readTypedNudge);
+      });
+      // Arrow keys while the arrows (or the panel itself) have focus: Shift nudges 4 steps.
+      nudgePanel.addEventListener('keydown', function (e) {
+        if (e.target === nudgeXEl || e.target === nudgeYEl) return;
+        const mult = e.shiftKey ? 4 : 1;
+        if (e.key === 'ArrowUp') nudgeBy(0, -1, mult);
+        else if (e.key === 'ArrowDown') nudgeBy(0, 1, mult);
+        else if (e.key === 'ArrowLeft') nudgeBy(-1, 0, mult);
+        else if (e.key === 'ArrowRight') nudgeBy(1, 0, mult);
+        else return;
+        e.preventDefault();
+      });
+    }
+
+    // ---------------------------
+    // Nudge one field: click it in the preview, then arrow-key it
+    // ---------------------------
+    const fieldSelectEl = document.getElementById('fieldSelect');
+    const fieldReadEl = document.getElementById('fieldRead');
+    let selectedField = null;
+    const MIN_HIT_IN = 0.3;
+    // Which printed element each layout field draws as; a field that is not drawn (an A/C Payee
+    // crossing on a Bearer cheque) gets no click target.
+    const CHEQUE_FIELD_SELECTOR = {
+      date: '.cheque-date',
+      payee: '.cheque-payee',
+      amountWords: '.cheque-amount-words',
+      amount: '.cheque-amount',
+      acPayee: '.cheque-ac-payee',
+    };
+
+    function previewLayout() {
+      const profile = nudgeProfileName();
+      return getLayout(state.layouts, profile === '__default__' ? null : profile);
+    }
+
+    function inchText(value) {
+      const n = Number(value);
+      return Number.isFinite(n) ? (Math.round(n * 1000) / 1000).toFixed(3) : '-';
+    }
+
+    function renderFieldNudge() {
+      if (fieldSelectEl) fieldSelectEl.value = selectedField || '';
+      if (!fieldReadEl) return;
+      if (!selectedField) {
+        fieldReadEl.textContent = 'No field selected.';
+        return;
+      }
+      const field = previewLayout()[selectedField] || {};
+      fieldReadEl.textContent = LAYOUT_FIELD_LABELS[selectedField] + ': left ' + inchText(field.left) +
+        ' in, top ' + inchText(field.top) + ' in';
+    }
+
+    function setSelectedField(key) {
+      selectedField = key || null;
+      renderPreview();
+    }
+
+    /**
+     * One click target per printed field, drawn inside the ink layer so the global nudge
+     * transform carries the targets along with the text. Boxes come from the layout (not
+     * from measured pixels), so they line up with what actually prints.
+     */
+    function mountFieldPicker(chequeEl, layout) {
+      if (!chequeEl || !layout) return;
+      const ink = chequeEl.querySelector('.cheque-ink');
+      if (!ink) return;
+      const layer = document.createElement('div');
+      layer.className = 'cheque-hits';
+      Object.keys(LAYOUT_FIELD_LABELS).forEach((key) => {
+        if (!ink.querySelector(CHEQUE_FIELD_SELECTOR[key])) return;
+        const field = layout[key] || {};
+        const left = Number(field.left);
+        const top = Number(field.top);
+        if (!Number.isFinite(left) || !Number.isFinite(top)) return;
+        const fontSizeIn = (Number(field.fontSize) || 14) / 96;
+        const lines = key === 'amountWords' ? 2 : 1;
+        // Grow each box to a minimum size so a single line of small text is easy to hit.
+        const width = Math.max(Number(field.width) || 0, MIN_HIT_IN);
+        const height = Math.max(fontSizeIn * 1.5 * lines, MIN_HIT_IN);
+        const hit = document.createElement('div');
+        hit.className = 'cheque-hit' + (key === selectedField ? ' is-selected' : '');
+        hit.dataset.field = key;
+        hit.dataset.label = LAYOUT_FIELD_LABELS[key];
+        hit.style.left = left + 'in';
+        hit.style.top = top + 'in';
+        hit.style.width = width + 'in';
+        hit.style.height = height + 'in';
+        hit.setAttribute('role', 'button');
+        hit.setAttribute('tabindex', '-1');
+        hit.setAttribute('aria-label', 'Select ' + LAYOUT_FIELD_LABELS[key] + ' to nudge');
+        hit.addEventListener('click', function (e) {
+          e.stopPropagation();
+          setSelectedField(key);
+        });
+        layer.appendChild(hit);
+      });
+      ink.appendChild(layer);
+    }
+
+    // The layout table shows the same profile: keep its Left/Top inputs in step.
+    function syncLayoutFormField(key, left, top) {
+      if (layoutFormProfile() !== nudgeProfileName()) return;
+      const leftEl = document.getElementById('layout_' + key + '_left');
+      const topEl = document.getElementById('layout_' + key + '_top');
+      if (leftEl) leftEl.value = String(left);
+      if (topEl) topEl.value = String(top);
+    }
+
+    function nudgeFieldBy(dx, dy, multiplier) {
+      const key = selectedField;
+      if (!key) return false;
+      const profile = nudgeProfileName();
+      const layout = getLayout(state.layouts, profile === '__default__' ? null : profile);
+      const field = layout[key] || {};
+      const left = Number(field.left);
+      const top = Number(field.top);
+      if (!Number.isFinite(left) || !Number.isFinite(top)) return false;
+      const page = layout.page || {};
+      const maxLeft = Math.max(0, (Number(page.width) || 0) - 0.05);
+      const maxTop = Math.max(0, (Number(page.height) || 0) - 0.05);
+      const step = nudgeStepInches() * (multiplier || 1);
+      const round = (v) => Math.round(v * 10000) / 10000;
+      // Keep the field on the leaf: a field that starts off the edge could never print.
+      const nextLeft = round(Math.min(Math.max(left + dx * step, 0), maxLeft));
+      const nextTop = round(Math.min(Math.max(top + dy * step, 0), maxTop));
+      if (nextLeft === left && nextTop === top) return false;
+
+      const existing = state.layouts && state.layouts[profile] && typeof state.layouts[profile] === 'object'
+        ? state.layouts[profile] : {};
+      const updated = Object.assign({}, existing);
+      updated[key] = Object.assign({},
+        existing[key] && typeof existing[key] === 'object' ? existing[key] : {},
+        { left: nextLeft, top: nextTop });
+      state.layouts = state.layouts || {};
+      state.layouts[profile] = updated;
+      persist();
+      syncLayoutFormField(key, nextLeft, nextTop);
+      renderPreview();
+      return true;
+    }
+
+    if (fieldSelectEl) {
+      fieldSelectEl.addEventListener('change', function () { setSelectedField(fieldSelectEl.value); });
+    }
+    const fieldClearBtn = document.getElementById('fieldClear');
+    if (fieldClearBtn) {
+      fieldClearBtn.addEventListener('click', function () { setSelectedField(null); });
+    }
+    [['fieldLeft', -1, 0], ['fieldRight', 1, 0], ['fieldUp', 0, -1], ['fieldDown', 0, 1]].forEach((spec) => {
+      const el = document.getElementById(spec[0]);
+      if (el) el.addEventListener('click', function () { nudgeFieldBy(spec[1], spec[2]); });
+    });
+
+    /**
+     * Arrow keys move the selected field. Text inputs, selects and the global nudge panel
+     * keep their own keys, so typing and the all-text nudge are never hijacked.
+     */
+    if (typeof document !== 'undefined' && document.addEventListener) {
+      document.addEventListener('keydown', function (e) {
+        if (!selectedField) return;
+        if (e.key === 'Escape') { setSelectedField(null); return; }
+        const active = document.activeElement;
+        const tag = active && active.tagName ? String(active.tagName).toUpperCase() : '';
+        if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA' || (active && active.isContentEditable)) return;
+        if (nudgePanel && active && nudgePanel.contains(active)) return;
+        const mult = e.shiftKey ? 4 : 1;
+        let dx = 0;
+        let dy = 0;
+        if (e.key === 'ArrowLeft') dx = -1;
+        else if (e.key === 'ArrowRight') dx = 1;
+        else if (e.key === 'ArrowUp') dy = -1;
+        else if (e.key === 'ArrowDown') dy = 1;
+        else return;
+        if (nudgeFieldBy(dx, dy, mult)) e.preventDefault();
+      });
+    }
+
     function renderPreview() {
       renderAmountWords();
+      renderNudgeControls();
+      renderFieldNudge();
       if (!previewStage || !previewScaler) return;
       const cheque = getFormCheque();
       const previewable = !!(String(cheque.payee).trim() || String(cheque.amount).trim());
@@ -1689,6 +2022,7 @@
       const chequeEl = built.page.querySelector('.cheque');
       if (!chequeEl) return;
       previewScaler.appendChild(chequeEl);
+      mountFieldPicker(chequeEl, layout);
 
       const pxPerIn = 96;
       const widthPx = pageSize.width * pxPerIn;
@@ -2078,13 +2412,23 @@
       chequeEl.style.width = pageSize.width + 'in';
       chequeEl.style.height = pageSize.height + 'in';
 
+      // Every printed field sits in one ink layer so "Nudge all text" can move them
+      // together - in the preview and in print - without moving the leaf itself.
+      const inkEl = document.createElement('div');
+      inkEl.className = 'cheque-ink';
+      const nudge = normalizeNudge(layout.nudge);
+      if (nudge.x !== 0 || nudge.y !== 0) {
+        inkEl.style.transform = 'translate(' + nudge.x + 'in, ' + nudge.y + 'in)';
+      }
+      chequeEl.appendChild(inkEl);
+
       // A/C Payee crossing
       if (cheque.chequeType === 'A/c Payee') {
         const ac = document.createElement('div');
         ac.className = 'cheque-ac-payee';
         ac.textContent = 'A/C PAYEE ONLY';
         applyLayoutToElement(ac, layout.acPayee);
-        chequeEl.appendChild(ac);
+        inkEl.appendChild(ac);
       }
 
       const dateEl = document.createElement('div');
@@ -2092,15 +2436,16 @@
       applyLayoutToElement(dateEl, layout.date);
       const dateText = applyDateFormat(formatChequeDate(cheque.date, cheque.dateMode), layout.date.format);
       if (Number(layout.date.boxWidth) > 0) {
-        if (dateText.length !== 8) {
-          warnings.push('The date prints ' + dateText.length + ' characters but the layout has 8 date boxes.');
+        const boxes = dateDigitCount(layout.date.format);
+        if (dateText.length !== boxes) {
+          warnings.push('The date prints ' + dateText.length + ' characters but the layout has ' + boxes + ' date boxes.');
         }
         fillDateBoxes(dateEl, dateText, Number(layout.date.boxWidth));
       } else {
         const dateFit = fitSingleLine(dateEl, dateText, layout.date);
         if (!dateFit.fits) warnings.push('The date is too wide for its field even at the smallest font size.');
       }
-      chequeEl.appendChild(dateEl);
+      inkEl.appendChild(dateEl);
 
       const payeeEl = document.createElement('div');
       payeeEl.className = 'cheque-field cheque-payee';
@@ -2108,7 +2453,7 @@
       const stars = !!(layout.style && layout.style.stars);
       const payeeFit = fitSingleLine(payeeEl, stars ? withStars(cheque.payee) : cheque.payee, layout.payee);
       if (!payeeFit.fits) warnings.push('The payee name is too long to fit its field; it may overlap the amount.');
-      chequeEl.appendChild(payeeEl);
+      inkEl.appendChild(payeeEl);
 
       const wordsEl = document.createElement('div');
       wordsEl.className = 'cheque-field cheque-amount-words';
@@ -2116,14 +2461,14 @@
       const words = numberToWords(cheque.amount);
       const wordsFit = fillAmountWords(wordsEl, stars ? withStars(words) : words, layout.amountWords);
       if (!wordsFit.fits) warnings.push('The amount in words needs more than two lines at the smallest font size.');
-      chequeEl.appendChild(wordsEl);
+      inkEl.appendChild(wordsEl);
 
       const amountEl = document.createElement('div');
       amountEl.className = 'cheque-field cheque-amount';
       applyLayoutToElement(amountEl, layout.amount);
       const amountFit = fitSingleLine(amountEl, formatChequeAmount(cheque.amount, stars), layout.amount);
       if (!amountFit.fits) warnings.push('The amount in figures is too wide for its field.');
-      chequeEl.appendChild(amountEl);
+      inkEl.appendChild(amountEl);
 
       page.appendChild(chequeEl);
       return { page, warnings };
@@ -2546,7 +2891,16 @@
       if (!Number.isFinite(layout.page.width) || layout.page.width <= 0) layout.page.width = DEFAULT_LAYOUT.page.width;
       if (!Number.isFinite(layout.page.height) || layout.page.height <= 0) layout.page.height = DEFAULT_LAYOUT.page.height;
 
+      // "Nudge all text" is edited in the preview panel, not in this table, so carry the saved
+      // offset through: saving a layout must never wipe a calibrated nudge.
+      const nudgeProfile = layoutFormProfile();
+      layout.nudge = normalizeNudge(getLayout(state.layouts, nudgeProfile === '__default__' ? null : nudgeProfile).nudge);
+
       return layout;
+    }
+
+    function layoutFormProfile() {
+      return (layoutBankSelect && layoutBankSelect.value) || '__default__';
     }
 
     function fillLayoutForm(profileName) {
@@ -2738,6 +3092,9 @@
   }
 
   return {
+    APP_VERSION,
+    normalizeNudge,
+    dateDigitCount,
     roundMoney,
     formatAmount,
     parseAmount,

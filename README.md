@@ -25,6 +25,15 @@ the exact position of the leaf, and export records to PDF/Excel.
 - A/C Payee crossing mark for `A/c Payee` cheques.
 - Per-bank print layout profiles (adjust field positions/sizes in inches), with built-in
   presets for the common Nepali bank leaves.
+- **Nudge all text**: one offset (arrow buttons, 1/64–1/8 in steps, arrow keys, or exact X/Y
+  in inches) that moves every printed field together, live in the preview and identically on
+  the printed leaf, saved per layout profile. Ideal when the whole print is off by a hair and
+  re-measuring every field would risk a layout you have already calibrated.
+- **Nudge one field**: click the field in the preview (or pick it from the list), then use the
+  arrow keys to move just that field — Shift for four steps, `Esc` to deselect. Each move is
+  saved to the layout profile, so the printed leaf follows the preview.
+- 8-box (`DDMMYYYY`) and 6-box (`DDMMYY`) date leaves, plus `DD-MM-YY`/`DD/MM/YY` text dates.
+- The app version is shown in the header, so it is obvious which build a browser has cached.
 - Layout validation before saving/printing: date boxes that do not match the date format,
   fields that fall outside the leaf, and a leaf that is wider than the paper are all flagged.
 - Duplicate cheque-number warnings per bank, and a "Printed" stamp recorded for every cheque
@@ -95,6 +104,10 @@ Cheque layouts vary by bank and cheque stock. Before printing on a real cheque l
    to fit its field is highlighted on the test print so it is visible before a real leaf is used.
 5. Click **Save Layout Profile**. Layouts that would print outside the leaf are reported first
    and need confirmation before they are saved.
+5b. If the whole print is shifted by the same small amount, do **not** re-measure every field:
+   use **Nudge all text** under the preview. Every field moves together, in the preview and on
+   the printed leaf, without changing any field's own position. It is saved with the layout
+   profile, so it applies to that bank's cheques and travels in backups.
 
 Leaving a field blank means "use the built-in default" (for a bank profile, that bank's preset;
 for the shared default profile, the NRB standard). Each row prints with its own bank's page
@@ -114,6 +127,46 @@ co-operatives) and are used automatically when the bank name matches, unless you
 a profile for that bank or for the default profile. Leaves vary by print batch, so always
 confirm with a plain-paper test print before using real cheque leaves.
 
+### Nudge all text
+
+The control under the preview moves **every** printed field by the same offset, in inches
+(+X to the right, +Y downwards):
+
+- Arrow buttons move by the chosen **Step** (1/64, 1/32, 1/16 or 1/8 in, with the millimetre
+  equivalent next to each). Arrow keys do the same while the panel has focus; **Shift** moves
+  four steps at once.
+- The **X (in)** and **Y (in)** boxes take an exact value, for example when a test print shows
+  the whole block is 1.5 mm high. Values are clamped to ±2 in, and the readout shows both
+  inches and millimetres.
+- **0** clears the offset.
+- The offset is stored on the current bank's layout profile, so each bank can have its own,
+  and it is included in **Download Backup**. The **Print-only feed offset** in printer settings
+  is a different thing: that one calibrates the paper feed and is deliberately not shown in
+  the preview.
+
+Because the offset is applied to one ink layer that holds all five printed elements, it cannot
+drift out of step with the per-field positions, and a nudge of 0 prints byte-identical output
+to a build without the feature. Validation counts the nudge, so a shift that would push text
+off the leaf is warned about before printing.
+
+### Nudge one field
+
+When only *one* thing is off (the payee sits too far left but the date is right), do not move
+the whole print:
+
+1. Click the field in the preview. Every printed element has a click target; the selected one
+   is outlined and labelled, and the **Nudge one field** row shows its exact `left`/`top` in
+   inches. Picking it from the list beside the arrows does the same thing.
+2. Use the **arrow keys** (or the four arrow buttons) to move that field by the **Step** above —
+   1/64 in to 1/8 in — and hold **Shift** for four steps at once. `Esc` or **Clear** deselects.
+3. The position is saved to the layout profile immediately and the **Left**/**Top** inputs in
+   Print Layout Settings update with it, so nothing is lost if you close the tab.
+
+The click targets exist only in the preview: they are never part of the printed document (a
+test asserts the print area contains none). Field nudges add to the global **Nudge all text**
+offset, so a small per-field correction survives a later paper-feed recalibration of the whole
+print.
+
 ### Measuring a real cheque leaf
 
 Open **Print Layout Settings → How to measure your cheque leaf** for a demo cheque with rulers,
@@ -125,8 +178,10 @@ labelled measurements and a millimetre converter. In short:
   before "or Bearer" or the amount box).
 - **Top** is the top of the printed text: at font size 14, use the distance to the printed line
   − 0.15 in, or a box's middle − 0.09 in.
-- Date boxes: **Left** = first box's left edge, **Box width** = width of all 8 boxes ÷ 8.
-  Date boxes always print in `DDMMYYYY` form (one character per box).
+- Date boxes: **Left** = first box's left edge, **Box width** = width of all boxes ÷ their
+  number. Leaves with 8 boxes print `DDMMYYYY`; leaves that already carry the century print
+  `DDMMYY` (6 boxes, e.g. `141226` for 14 Dec 2026). The box count follows the chosen format,
+  and validation flags a format whose characters cannot fit one per box.
 - Amount in words: **Left** = where line 2 starts, **Line 1 indent** = line 1 start − Left,
   **Line gap** = line 2 − line 1.
 - Test print on plain paper at 100% scale, margins None, and compare with a leaf against a
@@ -171,6 +226,15 @@ sanitisation and the BS calendar table invariants. `dom.test.js` loads the real 
 and exercises the form, filters, duplicate guard, printed stamp, layout reset, backup button
 and both destructive actions.
 
+The **Nudge all text**, **Nudge one field** and 6-box date behaviour are covered on both
+levels: the pure offset normalisation, clamping and merge, the nudge-aware validation, the
+rendered ink layer in the preview, the arrow/typed/reset/keyboard controls, the click targets
+(one per drawn field, positioned from the layout), that a field move touches no other field,
+that keys typed into a text input or the all-text panel never move the selected field, that a
+field cannot be nudged off the leaf, that the layout table follows, that the saved offsets
+survive a layout save, and that print output carries exactly what the preview shows and no
+click targets.
+
 CI runs the same commands on Node 22 and 24 for every push and pull request
 (`.github/workflows/ci.yml`).
 
@@ -199,6 +263,9 @@ CI runs the same commands on Node 22 and 24 for every push and pull request
   before feeding a leaf sideways.
 - The preview is a screen rendering: it matches the printed geometry, but shadows/anti-aliasing
   differ from ink on paper.
+- **Nudge all text** is a plain offset, so a large one can push a field off the leaf; the text
+  is then clipped exactly as it would be on paper, and validation warns about it. The chosen
+  step size is a working preference and is not saved with the layout.
 - Browser `localStorage` can be cleared by the user/browser or by "Clear site data"; download a
   backup regularly.
 
