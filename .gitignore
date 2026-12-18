@@ -5,4 +5,7 @@ npm-debug.log*
 Thumbs.db
 coverage/
 dist/
-dist-desktop/
+# Desktop build output: Tauri compiles into src-tauri/target, the staged web files are derived.
+dist-web/
+src-tauri/target/
+smoke-report.json

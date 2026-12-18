@@ -1,0 +1,26 @@
+[package]
+name = "cheque-printer"
+version = "1.2.0"
+description = "Offline cheque printing for Nepali banks"
+authors = ["Santosh Phuyala"]
+license = "MIT"
+edition = "2021"
+rust-version = "1.77"
+
+# Tauri uses the platform webview (WebView2 on Windows, WKWebView on macOS) instead of bundling
+# a browser, which is what keeps the installer a few megabytes instead of ~120 MB.
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+# Small binary: one codegen unit, link-time optimisation and stripped symbols.
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = "s"
+strip = true

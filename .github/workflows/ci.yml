@@ -22,10 +22,6 @@ jobs:
         with:
           node-version: ${{ matrix.node }}
       - name: Install test dependencies
-        # Electron is only needed by .github/workflows/desktop.yml; skipping its ~150 MB binary
-        # download keeps this job fast. Nothing here imports it.
-        env:
-          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
         run: npm install --no-audit --no-fund
       - name: Syntax check
         run: npm run lint:syntax

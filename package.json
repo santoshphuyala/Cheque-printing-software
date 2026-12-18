@@ -1,84 +1,25 @@
 {
   "name": "cheque-printing-software",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "private": true,
   "description": "Browser-based cheque printing helper: amount in words, per-bank print layouts, PDF/Excel export.",
   "license": "MIT",
   "author": "Santosh Phuyala",
-  "main": "desktop/main.js",
   "engines": {
     "node": ">=22.22.2"
   },
   "scripts": {
     "test": "node --test",
-    "lint:syntax": "node --check app.js && node --check bs-calendar.js && node --check app.test.js && node --check dom.test.js && node --check desktop/main.js",
+    "lint:syntax": "node --check app.js && node --check bs-calendar.js && node --check app.test.js && node --check dom.test.js && node --check tauri.test.js && node --check scripts/stage-frontend.mjs && node --check scripts/smoke-desktop.mjs",
     "serve": "python3 -m http.server 8080",
-    "desktop": "electron .",
-    "desktop:smoke": "electron . --smoke-test",
-    "desktop:dist": "electron-builder --publish never"
-  },
-  "build": {
-    "appId": "np.chequeprinter.desktop",
-    "productName": "Cheque Printer",
-    "directories": {
-      "output": "dist-desktop",
-      "buildResources": "build"
-    },
-    "files": [
-      "index.html",
-      "app.js",
-      "bs-calendar.js",
-      "vendor/**/*",
-      "desktop/**/*",
-      "!**/*.test.js",
-      "!**/package-lock.json",
-      "!**/node_modules/**/*"
-    ],
-    "win": {
-      "target": [
-        {
-          "target": "nsis",
-          "arch": [
-            "x64"
-          ]
-        }
-      ],
-      "artifactName": "Cheque-Printer-Setup-${version}.${ext}"
-    },
-    "nsis": {
-      "oneClick": false,
-      "perMachine": false,
-      "allowToChangeInstallationDirectory": true,
-      "createDesktopShortcut": true,
-      "createStartMenuShortcut": true,
-      "shortcutName": "Cheque Printer"
-    },
-    "mac": {
-      "target": [
-        {
-          "target": "dmg",
-          "arch": [
-            "x64",
-            "arm64"
-          ]
-        }
-      ],
-      "category": "public.app-category.finance",
-      "artifactName": "Cheque-Printer-${version}-${arch}.${ext}"
-    },
-    "linux": {
-      "target": [
-        "AppImage",
-        "deb"
-      ],
-      "category": "Office",
-      "maintainer": "Santosh Phuyala <santoshphuyala@users.noreply.github.com>",
-      "artifactName": "Cheque-Printer-${version}-${arch}.${ext}"
-    }
+    "frontend:stage": "node scripts/stage-frontend.mjs",
+    "desktop:dev": "tauri dev",
+    "desktop:build": "tauri build",
+    "desktop:smoke": "node scripts/smoke-desktop.mjs",
+    "desktop:icons": "tauri icon build/icon.png"
   },
   "devDependencies": {
-    "electron": "^45.8.0",
-    "electron-builder": "^26.18.0",
+    "@tauri-apps/cli": "^2.13.1",
     "jsdom": "^31.3.0"
   }
 }

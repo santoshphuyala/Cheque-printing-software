@@ -1,0 +1,11 @@
+{
+  "comment": "The only files that go into the desktop app. Tauri embeds these into the binary, so anything missing here is missing from the installed app; anything extra only makes the installer bigger. desktop.test.js checks that every asset index.html loads is covered.",
+  "files": [
+    "index.html",
+    "app.js",
+    "bs-calendar.js"
+  ],
+  "dirs": [
+    "vendor"
+  ]
+}
