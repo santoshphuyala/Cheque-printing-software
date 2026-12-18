@@ -9,7 +9,19 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { JSDOM } = require('jsdom');
+
+// jsdom is a dev dependency. On a fresh clone without `npm install`, report that clearly
+// instead of failing the whole file with MODULE_NOT_FOUND.
+let JSDOM = null;
+let jsdomMissing = '';
+try {
+  ({ JSDOM } = require('jsdom'));
+} catch (e) {
+  jsdomMissing = 'jsdom is not installed — run `npm install` to enable the DOM tests';
+}
+
+// Every test in this file needs jsdom, so a missing dependency skips them with that reason.
+const domTest = (name, fn) => (JSDOM ? test(name, fn) : test(name, { skip: jsdomMissing }, fn));
 
 const ROOT = __dirname;
 const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
@@ -147,7 +159,7 @@ function stored(window) {
 // Start-up and adding records (items 2, 10, 16, 18)
 // ---------------------------------------------------------------------------
 
-test('app boots, renders an empty table and starts AD-dated', () => {
+domTest('app boots, renders an empty table and starts AD-dated', () => {
   const { window } = boot({ storage: fakeStorage() });
   assert.equal(window.document.getElementById('formTitle').textContent, 'Create Cheque');
   assert.match(rowText(window), /No cheques yet/);
@@ -156,7 +168,7 @@ test('app boots, renders an empty table and starts AD-dated', () => {
   assert.equal(window.document.getElementById('selectAllCheques').checked, false);
 });
 
-test('adding a cheque persists it, deducts the balance and accepts a pasted amount', () => {
+domTest('adding a cheque persists it, deducts the balance and accepts a pasted amount', () => {
   const storage = fakeStorage();
   const { window, doc } = boot({ storage });
 
@@ -177,7 +189,7 @@ test('adding a cheque persists it, deducts the balance and accepts a pasted amou
   assert.match(doc.getElementById('statusMessage').className, /status-success/);
 });
 
-test('records are addressed by stable id, so editing and deleting after filtering is safe', () => {
+domTest('records are addressed by stable id, so editing and deleting after filtering is safe', () => {
   const storage = storageWithCheques([
     { id: 'id-first-001', bankName: 'Nabil Bank', payee: 'First Payee', amount: '100.00', date: '2026-12-14', chequeType: 'Bearer' },
     { id: 'id-second-02', bankName: 'Sanima Bank', payee: 'Second Payee', amount: '200.00', date: '2026-12-15', chequeType: 'Bearer' },
@@ -200,7 +212,7 @@ test('records are addressed by stable id, so editing and deleting after filterin
   assert.match(doc.getElementById('statusMessage').textContent, /deleted/i);
 });
 
-test('the filter narrows rows, keeps original numbering and reports no matches', () => {
+domTest('the filter narrows rows, keeps original numbering and reports no matches', () => {
   const storage = storageWithCheques([
     { id: 'id-first-001', bankName: 'Nabil Bank', payee: 'Alpha', amount: '100.00', date: '2026-12-14', chequeType: 'Bearer' },
     { id: 'id-second-02', bankName: 'Sanima Bank', payee: 'Beta', amount: '200.00', date: '2026-12-15', chequeType: 'Bearer' },
@@ -221,7 +233,7 @@ test('the filter narrows rows, keeps original numbering and reports no matches',
   assert.equal(rows(window).length, 2);
 });
 
-test('select-all ticks every visible cheque and feeds Print Selected', async () => {
+domTest('select-all ticks every visible cheque and feeds Print Selected', async () => {
   const storage = storageWithCheques([
     { id: 'id-first-001', bankName: 'Nabil Bank', payee: 'Alpha', amount: '100.00', date: '2026-12-14', chequeType: 'Bearer' },
     { id: 'id-second-02', bankName: 'Sanima Bank', payee: 'Beta', amount: '200.00', date: '2026-12-15', chequeType: 'Bearer' },
@@ -247,7 +259,7 @@ test('select-all ticks every visible cheque and feeds Print Selected', async () 
 // Duplicate cheque numbers + printed stamp (item 7)
 // ---------------------------------------------------------------------------
 
-test('recording the same cheque number twice asks first', () => {
+domTest('recording the same cheque number twice asks first', () => {
   const storage = storageWithCheques([
     { id: 'id-first-001', bankName: 'Nabil Bank', payee: 'Alpha', amount: '100.00', date: '2026-12-14', chequeType: 'Bearer', chequeNo: '000123' },
   ], { bankBalances: { 'Nabil Bank': 1000 } });
@@ -263,7 +275,7 @@ test('recording the same cheque number twice asks first', () => {
   assert.equal(stored(window).cheques.length, 2);
 });
 
-test('declining the duplicate prompt leaves the record out entirely', () => {
+domTest('declining the duplicate prompt leaves the record out entirely', () => {
   const storage = storageWithCheques([
     { id: 'id-first-001', bankName: 'Nabil Bank', payee: 'Alpha', amount: '100.00', date: '2026-12-14', chequeType: 'Bearer', chequeNo: '000123' },
   ], { bankBalances: { 'Nabil Bank': 1000 } });
@@ -277,7 +289,7 @@ test('declining the duplicate prompt leaves the record out entirely', () => {
   assert.equal(stored(window).bankBalances['Nabil Bank'], 1000);
 });
 
-test('printing marks the cheque, stamps the table and injects the @page rule', async () => {
+domTest('printing marks the cheque, stamps the table and injects the @page rule', async () => {
   const storage = storageWithCheques([
     { id: 'id-first-001', bankName: 'Nabil Bank', payee: 'Alpha', amount: '100.00', date: '2026-12-14', chequeType: 'Bearer' },
   ]);
@@ -302,7 +314,7 @@ test('printing marks the cheque, stamps the table and injects the @page rule', a
   assert.equal(doc.body.classList.contains('printing-cheques'), false);
 });
 
-test('printing an already-printed cheque asks before printing again', async () => {
+domTest('printing an already-printed cheque asks before printing again', async () => {
   const storage = storageWithCheques([
     { id: 'id-first-001', bankName: 'Nabil Bank', payee: 'Alpha', amount: '100.00', date: '2026-12-14', chequeType: 'Bearer', printedAt: '2026-12-14T09:31:00' },
   ]);
@@ -316,7 +328,7 @@ test('printing an already-printed cheque asks before printing again', async () =
   assert.equal(window.__printCalls, 0, 'declining must not open the print dialog');
 });
 
-test('a BS-dated record that cannot be converted is not printed as AD', async () => {
+domTest('a BS-dated record that cannot be converted is not printed as AD', async () => {
   const storage = storageWithCheques([
     { id: 'id-first-001', bankName: 'Nabil Bank', payee: 'Alpha', amount: '100.00', date: '1800-01-01', dateMode: 'BS', chequeType: 'Bearer' },
   ]);
@@ -335,7 +347,7 @@ test('a BS-dated record that cannot be converted is not printed as AD', async ()
 // Storage failures and corrupted data (items 2, 3)
 // ---------------------------------------------------------------------------
 
-test('a failed save is reported instead of a false success', () => {
+domTest('a failed save is reported instead of a false success', () => {
   const storage = fakeStorage();
   storage.setItem = () => { throw new Error('QuotaExceededError'); };
   const { window, doc } = boot({ storage });
@@ -352,7 +364,7 @@ test('a failed save is reported instead of a false success', () => {
   assert.match(rowText(window), /Ram Bahadur/);
 });
 
-test('corrupted storage is reported at start-up and kept for recovery', () => {
+domTest('corrupted storage is reported at start-up and kept for recovery', () => {
   const storage = fakeStorage({ [STORAGE_KEY]: '{"cheques": [oops' });
   const { window, doc } = boot({ storage });
 
@@ -369,7 +381,7 @@ test('corrupted storage is reported at start-up and kept for recovery', () => {
 // Destructive actions preserve calibrations (item 1) and reset correctly (item 8)
 // ---------------------------------------------------------------------------
 
-test('Load Sample Data keeps the saved layout profiles and printer settings', () => {
+domTest('Load Sample Data keeps the saved layout profiles and printer settings', () => {
   const storage = storageWithCheques([
     { id: 'id-first-001', bankName: 'Nabil Bank', payee: 'Alpha', amount: '100.00', date: '2026-12-14', chequeType: 'Bearer' },
   ], {
@@ -387,7 +399,7 @@ test('Load Sample Data keeps the saved layout profiles and printer settings', ()
   assert.match(doc.getElementById('statusMessage').textContent, /layout profiles kept/i);
 });
 
-test('Clear All Data keeps layout profiles too', () => {
+domTest('Clear All Data keeps layout profiles too', () => {
   const storage = storageWithCheques([
     { id: 'id-first-001', bankName: 'Nabil Bank', payee: 'Alpha', amount: '100.00', date: '2026-12-14', chequeType: 'Bearer' },
   ], { layouts: { 'Nabil Bank': { payee: { top: 1.42 } } } });
@@ -401,7 +413,7 @@ test('Clear All Data keeps layout profiles too', () => {
   assert.deepEqual(state.layouts, { 'Nabil Bank': { payee: { top: 1.42 } } });
 });
 
-test('Reset Layout Profile reloads that bank\'s preset, not the default profile', () => {
+domTest('Reset Layout Profile reloads that bank\'s preset, not the default profile', () => {
   const storage = storageWithCheques([
     { id: 'id-first-001', bankName: 'RBB', payee: 'Alpha', amount: '100.00', date: '2026-12-14', chequeType: 'Bearer' },
   ]);
@@ -427,7 +439,7 @@ test('Reset Layout Profile reloads that bank\'s preset, not the default profile'
   assert.equal(window.ChequeApp.getLayout(stored(window).layouts, 'RBB').date.left, presetLeft);
 });
 
-test('blank layout fields fall back to the default after saving', () => {
+domTest('blank layout fields fall back to the default after saving', () => {
   const { window, doc } = boot({ storage: fakeStorage() });
 
   setValue(window, 'layout_payee_width', '');
@@ -440,7 +452,7 @@ test('blank layout fields fall back to the default after saving', () => {
   assert.equal(layout.date.top, app.DEFAULT_LAYOUT.date.top);
 });
 
-test('saving a layout with date boxes but a dashed format warns and asks first', () => {
+domTest('saving a layout with date boxes but a dashed format warns and asks first', () => {
   const { window, doc, confirmations } = boot({ storage: fakeStorage(), confirmAnswers: [false] });
 
   setValue(window, 'layout_date_boxWidth', '0.25');
@@ -453,7 +465,7 @@ test('saving a layout with date boxes but a dashed format warns and asks first',
   assert.equal(window.localStorage.getItem(STORAGE_KEY), null);
 });
 
-test('Download Backup reports success without needing a network', () => {
+domTest('Download Backup reports success without needing a network', () => {
   const storage = storageWithCheques([
     { id: 'id-first-001', bankName: 'Nabil Bank', payee: 'Alpha', amount: '100.00', date: '2026-12-14', chequeType: 'Bearer' },
   ], { layouts: { 'Nabil Bank': { payee: { top: 1.42 } } } });
@@ -468,7 +480,7 @@ test('Download Backup reports success without needing a network', () => {
 // Edit flow keeps identity and the print stamp (item 16)
 // ---------------------------------------------------------------------------
 
-test('editing a cheque keeps its id and printed stamp and rebalances once', () => {
+domTest('editing a cheque keeps its id and printed stamp and rebalances once', () => {
   const storage = storageWithCheques([
     { id: 'id-first-001', bankName: 'Nabil Bank', payee: 'Alpha', amount: '1000.00', date: '2026-12-14', chequeType: 'Bearer', printedAt: '2026-12-14T09:31:00' },
   ], { bankBalances: { 'Nabil Bank': 9000 } });
@@ -491,7 +503,7 @@ test('editing a cheque keeps its id and printed stamp and rebalances once', () =
   assert.equal(doc.getElementById('submitBtn').textContent, 'Add Cheque');
 });
 
-test('validation errors focus the first bad field and block the save', () => {
+domTest('validation errors focus the first bad field and block the save', () => {
   const { window, doc } = boot({ storage: fakeStorage() });
 
   fillCheque(window, { payee: '', amount: '' });
@@ -505,7 +517,7 @@ test('validation errors focus the first bad field and block the save', () => {
   assert.equal(doc.activeElement, doc.getElementById('payee'));
 });
 
-test('an impossible date never reaches storage', () => {
+domTest('an impossible date never reaches storage', () => {
   const { window, doc } = boot({ storage: fakeStorage() });
 
   // <input type="date"> already refuses 2025-02-31, leaving the field empty...
@@ -519,7 +531,7 @@ test('an impossible date never reaches storage', () => {
   assert.equal(window.localStorage.getItem(STORAGE_KEY), null);
 });
 
-test('sorting reorders rows but keeps record numbers and checkbox ids', () => {
+domTest('sorting reorders rows but keeps record numbers and checkbox ids', () => {
   const storage = storageWithCheques([
     { id: 'id-first-001', bankName: 'Nabil Bank', payee: 'Small', amount: '10.00', date: '2026-12-14', chequeType: 'Bearer' },
     { id: 'id-second-02', bankName: 'Sanima Bank', payee: 'Large', amount: '9000.00', date: '2026-12-15', chequeType: 'Bearer' },

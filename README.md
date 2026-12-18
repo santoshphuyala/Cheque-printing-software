@@ -151,7 +151,8 @@ npm run lint:syntax
 ```
 
 Node **22.22+ or 24.15+** is required for the tests (jsdom's floor; Node 20 is end-of-life).
-The app itself needs no Node at all — it is plain HTML/CSS/JS.
+The app itself needs no Node at all — it is plain HTML/CSS/JS. Without `npm install` the unit
+tests still run and the DOM tests are reported as skipped with a reminder to install.
 
 `app.test.js` covers amount-to-words, balances, validation, dates (AD/BS), layout merging and
 validation, print geometry, storage success/failure/corruption, backup/restore, export
