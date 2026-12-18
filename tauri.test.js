@@ -124,7 +124,8 @@ test('the shell is minimal and the smoke test can actually fail the build', () =
   // A GUI binary: no console window, and the report goes to a file.
   assert.match(mainRs, /windows_subsystem = "windows"/);
   assert.match(mainRs, /--smoke-test/, 'the flag CI uses is handled');
-  assert.match(mainRs, /generate_handler!\[smoke_report\]/, 'the report command is registered');
+  assert.match(mainRs, /generate_handler!\[smoke_report, smoke_stage\]/, 'both commands are registered');
+  assert.match(mainRs, /fn smoke_stage/, 'progress breadcrumbs are recorded');
   assert.match(mainRs, /include_str!\("\.\.\/smoke\.js"\)/, 'the injected checks are a real file');
   assert.match(mainRs, /process::exit\(if report\.ok \{ 0 \} else \{ 1 \}\)/,
     'a failed report exits non-zero');

@@ -1,5 +1,13 @@
 (function () {
   var attempts = 0;
+  function stage(name) {
+    try {
+      window.__TAURI__.core.invoke('smoke_stage', { stage: name });
+    } catch (error) {
+      // The watchdog in main.rs reports the timeout instead.
+    }
+  }
+  stage('in-page');
   function finish(report) {
     try {
       window.__TAURI__.core.invoke('smoke_report', { report: report });
@@ -13,6 +21,7 @@
       if (attempts < 80) return setTimeout(run, 250);
       return finish({ ok: false, failures: ['app.js did not load'] });
     }
+    stage('app-loaded');
     var failures = [];
     var version = window.ChequeApp.APP_VERSION || '';
     var badge = document.getElementById('appVersion');
