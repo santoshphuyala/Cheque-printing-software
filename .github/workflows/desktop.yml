@@ -67,9 +67,24 @@ jobs:
       - name: Smoke-test the desktop shell (Linux)
         if: runner.os == 'Linux'
         run: |
+          # Electron needs a display (xvfb) plus the GTK/NSS stack; the runner image is minimal.
           sudo apt-get update -qq
-          sudo apt-get install -y -qq xvfb
-          xvfb-run -a npm run desktop:smoke
+          sudo apt-get install -y -qq xvfb xauth libnss3 libgbm1 libasound2t64 libgtk-3-0t64 libatk-bridge2.0-0t64 \
+            || sudo apt-get install -y -qq xvfb xauth libnss3 libgbm1 libasound2 libgtk-3-0 libatk-bridge2.0-0
+          # --no-sandbox is for this disposable CI container only: chrome-sandbox cannot be
+          # setuid as the runner user, and the app itself still runs its renderer sandboxed.
+          set +e
+          xvfb-run -a npm run desktop:smoke -- --no-sandbox 2>&1 | tee smoke.log
+          status=${PIPESTATUS[0]}
+          echo "smoke exit code: $status"
+          if [ "$status" -ne 0 ]; then
+            echo "::group::Electron diagnostics"
+            npx electron --version || true
+            ldd node_modules/electron/dist/electron 2>/dev/null | grep "not found" || echo "no missing shared libraries"
+            grep -m 10 -iE "error|fatal|sandbox|denied|cannot open display" smoke.log || true
+            echo "::endgroup::"
+            exit 1
+          fi
 
       - name: Smoke-test the desktop shell (Windows/macOS)
         if: runner.os != 'Linux'
