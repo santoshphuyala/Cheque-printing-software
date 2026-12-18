@@ -79,14 +79,36 @@ jobs:
       # Proves the packaged binary really loads the embedded app: origin, version badge,
       # storage, and a print DOM that builds. Windows is the strict gate; on macOS a GUI app
       # in a runner session can be flaky, so it reports without blocking the installer.
+      # Annotations are mirrored into the error output on purpose: this step is the only way to
+      # see why a packaged app refused to start when the raw logs are not available.
       - name: Smoke-test the packaged app (Windows)
         if: runner.os == 'Windows'
-        run: npm run desktop:smoke
+        shell: bash
+        run: |
+          set +e
+          npm run desktop:smoke 2>&1 | tee smoke.log
+          status=${PIPESTATUS[0]}
+          if [ "$status" -ne 0 ]; then
+            echo "::error::desktop smoke failed with exit code $status"
+            while IFS= read -r line; do echo "::error::$line"; done < smoke.log
+            for file in smoke-boot.json smoke-report.json; do
+              [ -f "$file" ] && while IFS= read -r line; do echo "::error::$file: $line"; done < "$file"
+            done
+            exit 1
+          fi
 
       - name: Smoke-test the packaged app (macOS)
         if: runner.os == 'macOS'
         continue-on-error: true
-        run: npm run desktop:smoke
+        shell: bash
+        run: |
+          set +e
+          npm run desktop:smoke 2>&1 | tee smoke.log
+          status=${PIPESTATUS[0]}
+          if [ "$status" -ne 0 ]; then
+            echo "::warning::desktop smoke failed with exit code $status"
+            while IFS= read -r line; do echo "::warning::$line"; done < smoke.log
+          fi
 
       - name: List what was produced
         shell: bash

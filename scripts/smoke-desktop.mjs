@@ -14,6 +14,7 @@ const path = require('node:path');
 
 const ROOT = path.resolve(__dirname, '..');
 const REPORT = path.join(ROOT, 'smoke-report.json');
+const BOOT = path.join(ROOT, 'smoke-boot.json');
 const TIMEOUT_MS = 90000;
 
 function candidates() {
@@ -34,10 +35,21 @@ if (!binary) {
   process.exit(1);
 }
 
-try {
-  fs.rmSync(REPORT, { force: true });
-} catch (error) {
-  // A stale report would be worse than none; if this fails the write below will complain.
+for (const stale of [REPORT, BOOT]) {
+  try {
+    fs.rmSync(stale, { force: true });
+  } catch (error) {
+    // A stale report would be worse than none; if this fails the write below will complain.
+  }
+}
+
+/** How far the app got, for when the only evidence available is a failing exit code. */
+function bootStage() {
+  try {
+    return JSON.parse(fs.readFileSync(BOOT, 'utf8')).stage;
+  } catch (error) {
+    return 'never started';
+  }
 }
 
 console.log('smoke-desktop: running ' + path.relative(ROOT, binary) + ' --smoke-test');
@@ -60,6 +72,7 @@ child.on('exit', (code) => {
   clearTimeout(timer);
   if (!fs.existsSync(REPORT)) {
     console.error('smoke-desktop: the app exited (' + code + ') without writing ' + path.basename(REPORT));
+    console.error('smoke-desktop: last stage reached: ' + bootStage());
     process.exit(1);
   }
   let report;
@@ -71,6 +84,7 @@ child.on('exit', (code) => {
   }
   if (!report.ok) {
     console.error('smoke-desktop: FAILED — ' + (report.failures || []).join('; '));
+    console.error('smoke-desktop: last stage reached: ' + bootStage());
     process.exit(1);
   }
   console.log('smoke-desktop: ok — origin ' + report.origin + ', ' + report.pages + ' printed page(s)');
