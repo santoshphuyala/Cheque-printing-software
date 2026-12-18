@@ -577,11 +577,12 @@ test('buildPrintPlan maps each cheque to a sheet, position and named @page', () 
   ], { paper: 'A4', align: 'center' });
 
   assert.equal(plan.pages.length, 3);
-  // All three print on the same physical sheet, so one @page rule is enough.
-  assert.equal(plan.pages[0].pageName, 'cheque-size-0');
-  assert.equal(plan.pages[1].pageName, 'cheque-size-0');
-  assert.equal(plan.pageRules.length, 1);
-  assert.ok(plan.pageRules[0].includes('size: A4 portrait'));
+  // All three print on the same physical sheet: no named pages are needed, which is what
+  // keeps Chromium from appending a blank page at the end of a named-page run.
+  assert.equal(plan.pages[0].pageName, null);
+  assert.equal(plan.pages[1].pageName, null);
+  assert.equal(plan.namedSheets, false);
+  assert.deepEqual(plan.pageRules, []);
   assert.equal(plan.fallbackCss, 'A4 portrait');
 
   // 7.5in leaf centred on 8.27in A4, and an 8in leaf sits further left.
@@ -596,6 +597,7 @@ test('buildPrintPlan maps each cheque to a sheet, position and named @page', () 
     { cheque, layout: DEFAULT_LAYOUT, pageSize: { width: 8, height: 3.5 } },
     { cheque, layout: DEFAULT_LAYOUT, pageSize: { width: 7.5, height: 3.5 } },
   ], { paper: 'cheque', align: 'center' });
+  assert.equal(customSheets.namedSheets, true, 'only a genuinely mixed job names its pages');
   assert.deepEqual(customSheets.pages.map((p) => p.pageName), ['cheque-size-0', 'cheque-size-1', 'cheque-size-0']);
   assert.equal(customSheets.pageRules.length, 2);
   assert.ok(customSheets.pageRules[0].includes('size: 7.5in 3.5in'));
@@ -961,10 +963,40 @@ test('buildPrintPlan carries the placement for rotated pages', () => {
   assert.equal(plan.pages.length, 1);
   assert.equal(plan.pages[0].sheet.rotate, 90);
   assert.match(plan.pages[0].placement.transform, /rotate\(90deg\)$/);
-  assert.deepEqual(plan.pageRules, ['@page cheque-size-0 { size: A4 portrait; margin: 0; }']);
+  assert.deepEqual(plan.pageRules, [], 'one sheet size needs no named page');
   assert.equal(plan.fallbackCss, 'A4 portrait');
 
   const upright = buildPrintPlan([{ cheque, layout, pageSize: { width: 7.5, height: 3.5 } }], { paper: 'A4' });
   assert.equal(upright.pages[0].placement.transform, null);
   assert.equal(upright.pages[0].placement.left, '0.385in');
+});
+
+test('a single-sheet print job never uses named pages or a trailing break', () => {
+  const cheque = normalizeCheque({ bankName: 'Nabil', payee: 'Ram', amount: '10', date: '2026-12-14' });
+  const items = [1, 2, 3].map(() => ({ cheque, layout: DEFAULT_LAYOUT, pageSize: { width: 7.5, height: 3.5 } }));
+
+  const a4 = buildPrintPlan(items, { paper: 'A4' });
+  assert.equal(a4.namedSheets, false);
+  assert.deepEqual(a4.pages.map((p) => p.pageName), [null, null, null]);
+  assert.deepEqual(a4.pageRules, [], 'no named @page rules to switch between');
+  assert.equal(a4.fallbackCss, 'A4 portrait');
+
+  // Letter and cheque-size paper are exactly as tall as the page box, so they are the cases
+  // where a page-height box can overflow by a rounding hair.
+  const letter = buildPrintPlan(items, { paper: 'Letter' });
+  assert.equal(letter.namedSheets, false);
+  assert.equal(letter.pages[0].sheet.height, 11);
+
+  const chequePaper = buildPrintPlan(items, { paper: 'cheque' });
+  assert.equal(chequePaper.pages[0].sheet.height, 3.5);
+  assert.equal(chequePaper.namedSheets, false);
+  assert.equal(chequePaper.pageRules.length, 0);
+
+  // Mixed leaf sizes on cheque-size paper still need one @page per size.
+  const mixed = buildPrintPlan([
+    { cheque, layout: DEFAULT_LAYOUT, pageSize: { width: 7.5, height: 3.5 } },
+    { cheque, layout: DEFAULT_LAYOUT, pageSize: { width: 8, height: 3.5 } },
+  ], { paper: 'cheque' });
+  assert.equal(mixed.namedSheets, true);
+  assert.equal(mixed.pageRules.length, 2);
 });

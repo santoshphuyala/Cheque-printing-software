@@ -800,6 +800,8 @@
   // rotate: 0 = the cheque lies across the sheet (normal). 90 = the cheque is drawn sideways,
   // for printers that will only take a leaf with its short side leading.
   const PRINTER_ROTATIONS = [0, 90];
+  // Height taken off each printed page box so it can never equal or exceed the page box.
+  const PAGE_SLACK_IN = 0.01;
   const DEFAULT_PRINTER = { paper: 'A4', align: 'center', offsetX: 0, offsetY: 0, rotate: 0 };
 
   function normalizePrinter(printer) {
@@ -961,10 +963,19 @@
         dateCheck: resolveChequeDate(item.cheque.date, item.cheque.dateMode),
       });
     });
+    // Chromium emits a break when a named-page run ends and the document returns to the
+    // default page name, which shows up as an extra blank page at the end of the job. One
+    // sheet size needs no named pages at all: the unnamed @page below covers it.
+    const sheetCssList = Object.keys(sizeNames);
+    const namedSheets = sheetCssList.length > 1;
+    if (!namedSheets) pages.forEach((page) => { page.pageName = null; });
     return {
       printer: p,
       pages,
-      pageRules: Object.keys(sizeNames).map((css) => '@page ' + sizeNames[css] + ' { size: ' + css + '; margin: 0; }'),
+      namedSheets,
+      pageRules: namedSheets
+        ? sheetCssList.map((css) => '@page ' + sizeNames[css] + ' { size: ' + css + '; margin: 0; }')
+        : [],
       fallbackCss: pages.length ? pages[0].sheet.css : 'A4 portrait',
     };
   }
@@ -2152,7 +2163,10 @@
         built.warnings.forEach((w) => warnings.push(w));
         const pageEl = built.page;
         pageEl.style.width = pagePlan.sheet.width + 'in';
-        pageEl.style.height = pagePlan.sheet.height + 'in';
+        // A box exactly as tall as the sheet (Letter is exactly 11in, cheque-size paper is
+        // exactly the leaf) plus break-inside:avoid can overflow by a rounding hair and push a
+        // blank page. Keeping it 0.01in short removes that edge without moving any field.
+        pageEl.style.height = (pagePlan.sheet.height - PAGE_SLACK_IN) + 'in';
         const chequeEl = pageEl.querySelector('.cheque');
         const place = pagePlan.placement;
         chequeEl.style.position = place.position;
@@ -2162,7 +2176,7 @@
           chequeEl.style.transformOrigin = place.transformOrigin;
           chequeEl.style.transform = place.transform;
         }
-        pageEl.style.setProperty('page', pagePlan.pageName);
+        if (pagePlan.pageName) pageEl.style.setProperty('page', pagePlan.pageName);
         printableArea.appendChild(pageEl);
       });
 

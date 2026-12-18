@@ -315,7 +315,9 @@ domTest('printing marks the cheque, stamps the table and injects the @page rule'
 
   const pageStyle = doc.getElementById('cheque-print-page-style');
   assert.ok(pageStyle, '@page rule injected for printing');
-  assert.match(pageStyle.textContent, /@page cheque-size-0 \{ size: A4 portrait; margin: 0; \}/);
+  assert.match(pageStyle.textContent, /@page \{ size: A4 portrait; margin: 0; \}/);
+  assert.equal(/@page cheque-size/.test(pageStyle.textContent), false,
+    'a single-sheet job must not switch to a named page: Chromium adds a blank page after one');
   assert.equal(doc.querySelectorAll('.cheque-page').length, 1);
 
   finishPrint(window);
@@ -705,4 +707,45 @@ domTest('the rotate setting is saved with the printer settings', () => {
   // And a reload restores it into the control.
   const again = boot({ storage: storageWithCheques([], { printer: saved.printer }) });
   assert.equal(again.doc.getElementById('printerRotate').value, '90');
+});
+
+domTest('printed pages are one per cheque, slightly shorter than the sheet, with no trailing break', async () => {
+  const storage = storageWithCheques([
+    { id: 'id-alpha-001', bankName: 'Nabil Bank', payee: 'Alpha', amount: '100.00', date: '2026-12-14', chequeType: 'Bearer' },
+    { id: 'id-beta-0002', bankName: 'Nabil Bank', payee: 'Beta', amount: '200.00', date: '2026-12-15', chequeType: 'Bearer' },
+  ]);
+  const { window, doc } = boot({ storage });
+
+  // Select both rows and print them in one job.
+  doc.querySelectorAll('.cheque-select').forEach((box) => {
+    box.checked = true;
+    box.dispatchEvent(new window.Event('change', { bubbles: true }));
+  });
+  doc.getElementById('printSelectedBtn').click();
+  await wait(80);
+
+  const pages = Array.from(doc.querySelectorAll('.cheque-page'));
+  assert.equal(pages.length, 2, 'one page per cheque, no extra blank page');
+  assert.equal(doc.getElementById('printableArea').children.length, 2, 'nothing else is left in the print area');
+  pages.forEach((page) => {
+    // 11.69in sheet minus the 0.01in slack: never exactly the page height.
+    assert.equal(page.style.height, '11.68in');
+    assert.equal(page.style.getPropertyValue('page'), '', 'no named page for a single-sheet job');
+    assert.equal(page.style.breakAfter || '', '', 'breaks come from CSS, only between pages');
+  });
+  assert.equal(pages[1].nextElementSibling, null, 'the last page is the last child, so :last-child matches');
+
+  finishPrint(window);
+});
+
+domTest('the print stylesheet only breaks between pages, never after the last one', () => {
+  const printCss = html.slice(html.indexOf('@media print {'), html.indexOf('</style>'));
+  assert.match(printCss, /\.cheque-page:not\(:last-child\)/, 'the break is declared positively');
+  const base = printCss.slice(
+    printCss.indexOf('body.printing-cheques .cheque-page {'),
+    printCss.indexOf('}', printCss.indexOf('body.printing-cheques .cheque-page {'))
+  );
+  assert.equal(/page-break-after|break-after/.test(base), false,
+    'the plain page rule must not force a break, or the last page spills a blank one');
+  assert.match(printCss, /display: flow-root/, 'the print root keeps page margins from collapsing out');
 });
