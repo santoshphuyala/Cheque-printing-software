@@ -4,10 +4,12 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Cheque Printer</title>
-    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet" crossorigin="anonymous">
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.5.23/jspdf.plugin.autotable.min.js" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
+    <!-- Dependencies are vendored in ./vendor (see vendor/README.md) so the app works offline
+         and no third-party CDN script can read the cheque data stored in this browser. -->
+    <link href="vendor/bootstrap.min.css" rel="stylesheet">
+    <script src="vendor/jspdf.umd.min.js"></script>
+    <script src="vendor/xlsx.full.min.js"></script>
+    <script src="vendor/jspdf.plugin.autotable.min.js"></script>
     <style>
         body {
             background: linear-gradient(to right, #e0eafc, #cfdef3);
@@ -44,8 +46,23 @@
             font-size: 0.95rem;
         }
         .status-success { color: #0a7a3d; }
-        .status-error { color: #b42318; }
+        .status-error { color: #b42318; font-weight: 600; }
+        .status-warn { color: #8a5a00; font-weight: 600; }
         .status-info { color: #0b5ed7; }
+
+        .printed-cell { white-space: nowrap; font-size: 0.85rem; }
+
+        .records-toolbar {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 8px;
+            align-items: center;
+        }
+
+        .records-toolbar .form-control,
+        .records-toolbar .form-select {
+            max-width: 260px;
+        }
 
         .actions-cell {
             white-space: nowrap;
@@ -292,17 +309,24 @@
             body.printing-cheques .cheque-test .cheque-ac-payee {
                 outline: 1px dotted #c00;
             }
+
+            /* Text that could not be shrunk enough to fit its field: highlighted on the
+               plain-paper test print so the layout can be fixed before a real leaf is used. */
+            body.printing-cheques .cheque-test .cheque-field.is-overflow {
+                outline: 2px dashed #c00;
+                background: #ffecec;
+            }
         }
     </style>
 </head>
 <body>
     <div class="container">
         <h1 class="text-center mb-2">Cheque Printer</h1>
-        <p class="text-center small-note mb-4">Records are stored locally in this browser only. Verify cheque alignment with a test print before using real cheque leaves. In the print dialog, turn off <strong>Headers and footers</strong>, set margins to <strong>None</strong>, and use scale <strong>100%</strong> to avoid browser timestamp/URL marks.</p>
+        <p class="text-center small-note mb-4">Records are stored locally in this browser only; use <strong>Download Backup</strong> for a restorable copy. Verify cheque alignment with a test print before using real cheque leaves. In the print dialog, turn off <strong>Headers and footers</strong>, set margins to <strong>None</strong>, and use scale <strong>100%</strong> to avoid browser timestamp/URL marks.</p>
 
         <!-- Cheque Form -->
         <div class="card p-4">
-            <h3 class="mb-3 text-primary" id="formTitle">Create Cheque</h3>
+            <h2 class="h4 mb-3 text-primary" id="formTitle">Create Cheque</h2>
             <form id="chequeForm" novalidate>
                 <div class="row">
                     <div class="col-md-6 mb-3">
@@ -319,7 +343,7 @@
 
                 <div class="mb-3" id="bankBalanceDiv" style="display: none;">
                     <label for="bankBalance" class="form-label">Bank Balance (NPR)</label>
-                    <input type="number" class="form-control" id="bankBalance" step="0.01">
+                    <input type="text" class="form-control" id="bankBalance" inputmode="decimal" autocomplete="off" placeholder="0.00">
                     <div class="form-text" id="bankBalanceHint"></div>
                 </div>
 
@@ -330,7 +354,9 @@
                     </div>
                     <div class="col-md-6 mb-3">
                         <label for="amount" class="form-label">Amount (NPR) <span class="text-danger">*</span></label>
-                        <input type="number" class="form-control" id="amount" step="0.01" min="0.01" required placeholder="0.00">
+                        <input type="text" class="form-control" id="amount" inputmode="decimal" required
+                               autocomplete="off" placeholder="0.00" aria-describedby="amountHint">
+                        <div class="form-text" id="amountHint">Digits with an optional decimal point; commas and “NPR” are ignored.</div>
                     </div>
                 </div>
 
@@ -380,8 +406,8 @@
 
                 <div class="row">
                     <div class="col-md-4 mb-3">
-                        <label for="ifsc" class="form-label">IFSC / Bank Code (Optional)</label>
-                        <input type="text" class="form-control" id="ifsc" placeholder="e.g., NBL0001234" maxlength="30">
+                        <label for="ifsc" class="form-label">Bank Code / SWIFT (Optional)</label>
+                        <input type="text" class="form-control" id="ifsc" placeholder="e.g., NBL0001234 or NABBNPKA" maxlength="30">
                     </div>
                     <div class="col-md-4 mb-3">
                         <label for="accountNo" class="form-label">Account No (Optional)</label>
@@ -400,30 +426,52 @@
                     <button type="button" class="btn btn-info text-white" id="exportPdfBtn">Export to PDF</button>
                     <button type="button" class="btn btn-info text-white" id="exportExcelBtn">Export to Excel</button>
                 </div>
-                <div id="statusMessage" class="status-message" role="status" aria-live="polite"></div>
+                <div id="statusMessage" class="status-message" role="status" aria-live="polite" aria-atomic="true"></div>
             </form>
         </div>
 
         <!-- Cheque List -->
         <div class="card p-4">
             <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
-                <h3 class="mb-0 text-primary">Cheque Records</h3>
+                <h2 class="h4 mb-0 text-primary">Cheque Records</h2>
                 <div class="d-flex flex-wrap gap-2">
                     <button type="button" class="btn btn-outline-primary btn-sm" id="loadSampleBtn">Load Sample Data</button>
+                    <button type="button" class="btn btn-outline-secondary btn-sm" id="backupBtn">Download Backup</button>
+                    <button type="button" class="btn btn-outline-secondary btn-sm" id="restoreBtn">Restore Backup</button>
                     <button type="button" class="btn btn-outline-danger btn-sm" id="clearDataBtn">Clear All Data</button>
+                    <input type="file" id="restoreFile" accept="application/json,.json" class="d-none">
                 </div>
+            </div>
+            <div class="records-toolbar mb-3">
+                <label class="visually-hidden" for="chequeFilter">Filter records</label>
+                <input type="search" class="form-control form-control-sm" id="chequeFilter"
+                       placeholder="Filter by bank, payee, cheque no, amount…" autocomplete="off">
+                <label class="visually-hidden" for="chequeSort">Sort records</label>
+                <select class="form-select form-select-sm" id="chequeSort">
+                    <option value="record">Record order</option>
+                    <option value="date-desc">Date: newest first</option>
+                    <option value="date-asc">Date: oldest first</option>
+                    <option value="amount-desc">Amount: high to low</option>
+                    <option value="amount-asc">Amount: low to high</option>
+                    <option value="bank">Bank A–Z</option>
+                </select>
             </div>
             <div class="table-responsive">
                 <table class="table table-striped table-hover align-middle">
+                    <caption class="visually-hidden">Saved cheque records. Select rows to print them together.</caption>
                     <thead>
                         <tr>
-                            <th scope="col">Select</th>
+                            <th scope="col">
+                                <label class="visually-hidden" for="selectAllCheques">Select all cheques</label>
+                                <input type="checkbox" class="form-check-input" id="selectAllCheques">
+                            </th>
                             <th scope="col">#</th>
                             <th scope="col">Bank</th>
                             <th scope="col">Payee</th>
                             <th scope="col">Amount</th>
                             <th scope="col">Date</th>
                             <th scope="col">Type</th>
+                            <th scope="col">Printed</th>
                             <th scope="col">Actions</th>
                         </tr>
                     </thead>
@@ -436,7 +484,7 @@
         <!-- Layout Settings -->
         <div class="card p-4">
             <details>
-                <summary class="h5 text-primary mb-0" style="cursor:pointer;">Print Layout Settings (per bank)</summary>
+                <summary style="cursor:pointer;"><h2 class="h5 text-primary mb-0 d-inline">Print Layout Settings (per bank)</h2></summary>
                 <p class="small-note mt-3 mb-3">
                     Cheque layouts vary by bank. Adjust page size and field positions (in inches) for your cheque leaf, save the profile, then run a test print.
                     Leave field values blank to use the default.
@@ -472,7 +520,7 @@
                     </div>
                     <p class="small-note mt-2 mb-0">Feed the leaf with its long side across the printer and the top edge first, as you would an A4 sheet. In the print dialog choose the same paper size, Margins: None, Scale: 100%. If every field is off by the same amount, fix it here with Shift right / Shift down (negative values move left / up). Use "Cheque size" only if your printer driver has a 7.5 × 3.5 in custom paper size.</p>
                     <details class="measure-guide mt-3" id="printOptionsGuide">
-                        <summary class="fw-semibold text-primary" style="cursor:pointer;">Which print options to choose (guide)</summary>
+                        <summary style="cursor:pointer;"><h3 class="h6 fw-semibold text-primary mb-0 d-inline">Which print options to choose (guide)</h3></summary>
                         <div class="mt-3">
                             <p class="small-note mb-2"><strong>1. Look at how the leaf goes into your printer.</strong> The leaf goes in long side across, top edge first. The printer prints on an A4 (or Letter) page, and the app puts the cheque at the top of that page where the leaf actually is.</p>
                             <svg viewBox="0 0 646 196" class="measure-figure" role="img" aria-label="Three ways a cheque leaf can be fed: centre, left guide, right guide"><defs><marker id="feedArrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#dc2626"/></marker></defs><text x="100.97" y="16" text-anchor="middle" font-size="12" font-weight="700" fill="#111" font-family="Arial, sans-serif">Centre of the paper tray</text><text x="100.97" y="30" text-anchor="middle" font-size="10" fill="#6b7280" font-family="Arial, sans-serif">both guides squeeze the leaf</text><rect x="2" y="42" width="197.94" height="8" rx="3" fill="#374151"/><path d="M10 52 H191.94 V190.6 M10 52 V190.6" fill="none" stroke="#9ca3af" stroke-dasharray="4 3"/><text x="100.97" y="186.6" text-anchor="middle" font-size="9" fill="#6b7280" font-family="Arial, sans-serif">A4 width 8.27 in (dashed)</text><rect x="18.47" y="52" width="165.0" height="77.0" fill="#fef9c3" stroke="#a16207"/><text x="26.47" y="68" font-size="10" font-weight="700" fill="#1e3a8a" font-family="Arial, sans-serif">CHEQUE LEAF</text><text x="175.47" y="68" text-anchor="end" font-size="9" fill="#111" font-family="'Courier New', monospace">14122026</text><line x1="38.47" y1="86" x2="163.47" y2="86" stroke="#a3a3a3"/><line x1="28.47" y1="100" x2="130.67000000000002" y2="100" stroke="#a3a3a3"/><rect x="137.26999999999998" y="92" width="41.25" height="12" fill="#fff" stroke="#a3a3a3"/><rect x="12.469999999999999" y="60" width="5" height="61.0" fill="#2563eb"/><rect x="184.47" y="60" width="5" height="61.0" fill="#2563eb"/><line x1="100.97" y1="159.0" x2="100.97" y2="135.0" stroke="#dc2626" stroke-width="2" marker-end="url(#feedArrow)"/><text x="108.97" y="153.0" font-size="10" fill="#dc2626" font-family="Arial, sans-serif">top edge goes in first</text><text x="322.90999999999997" y="16" text-anchor="middle" font-size="12" font-weight="700" fill="#111" font-family="Arial, sans-serif">Against the left guide</text><text x="322.90999999999997" y="30" text-anchor="middle" font-size="10" fill="#6b7280" font-family="Arial, sans-serif">leaf touches the fixed left side</text><rect x="223.94" y="42" width="197.94" height="8" rx="3" fill="#374151"/><path d="M231.94 52 H413.88 V190.6 M231.94 52 V190.6" fill="none" stroke="#9ca3af" stroke-dasharray="4 3"/><text x="322.90999999999997" y="186.6" text-anchor="middle" font-size="9" fill="#6b7280" font-family="Arial, sans-serif">A4 width 8.27 in (dashed)</text><rect x="231.94" y="52" width="165.0" height="77.0" fill="#fef9c3" stroke="#a16207"/><text x="239.94" y="68" font-size="10" font-weight="700" fill="#1e3a8a" font-family="Arial, sans-serif">CHEQUE LEAF</text><text x="388.94" y="68" text-anchor="end" font-size="9" fill="#111" font-family="'Courier New', monospace">14122026</text><line x1="251.94" y1="86" x2="376.94" y2="86" stroke="#a3a3a3"/><line x1="241.94" y1="100" x2="344.14" y2="100" stroke="#a3a3a3"/><rect x="350.74" y="92" width="41.25" height="12" fill="#fff" stroke="#a3a3a3"/><rect x="225.94" y="60" width="5" height="61.0" fill="#2563eb"/><line x1="322.90999999999997" y1="159.0" x2="322.90999999999997" y2="135.0" stroke="#dc2626" stroke-width="2" marker-end="url(#feedArrow)"/><text x="330.90999999999997" y="153.0" font-size="10" fill="#dc2626" font-family="Arial, sans-serif">top edge goes in first</text><text x="544.85" y="16" text-anchor="middle" font-size="12" font-weight="700" fill="#111" font-family="Arial, sans-serif">Against the right guide</text><text x="544.85" y="30" text-anchor="middle" font-size="10" fill="#6b7280" font-family="Arial, sans-serif">leaf touches the fixed right side</text><rect x="445.88" y="42" width="197.94" height="8" rx="3" fill="#374151"/><path d="M453.88 52 H635.8199999999999 V190.6 M453.88 52 V190.6" fill="none" stroke="#9ca3af" stroke-dasharray="4 3"/><text x="544.85" y="186.6" text-anchor="middle" font-size="9" fill="#6b7280" font-family="Arial, sans-serif">A4 width 8.27 in (dashed)</text><rect x="470.82" y="52" width="165.0" height="77.0" fill="#fef9c3" stroke="#a16207"/><text x="478.82" y="68" font-size="10" font-weight="700" fill="#1e3a8a" font-family="Arial, sans-serif">CHEQUE LEAF</text><text x="627.8199999999999" y="68" text-anchor="end" font-size="9" fill="#111" font-family="'Courier New', monospace">14122026</text><line x1="490.82" y1="86" x2="615.8199999999999" y2="86" stroke="#a3a3a3"/><line x1="480.82" y1="100" x2="583.02" y2="100" stroke="#a3a3a3"/><rect x="589.62" y="92" width="41.25" height="12" fill="#fff" stroke="#a3a3a3"/><rect x="636.8199999999999" y="60" width="5" height="61.0" fill="#2563eb"/><line x1="544.85" y1="159.0" x2="544.85" y2="135.0" stroke="#dc2626" stroke-width="2" marker-end="url(#feedArrow)"/><text x="552.85" y="153.0" font-size="10" fill="#dc2626" font-family="Arial, sans-serif">top edge goes in first</text></svg>
@@ -535,7 +583,7 @@
                 <p class="small-note mb-3">Presets are measured from printed sample cheques of Nepali banks. Banks with a matching preset use it automatically unless you have saved a profile for that bank or the default profile.</p>
 
                 <details class="measure-guide mb-3" id="measureGuide">
-                    <summary class="fw-semibold text-primary" style="cursor:pointer;">How to measure your cheque leaf (with demo cheque)</summary>
+                    <summary style="cursor:pointer;"><h3 class="h6 fw-semibold text-primary mb-0 d-inline">How to measure your cheque leaf (with demo cheque)</h3></summary>
                     <div class="mt-3">
                         <p class="small-note mb-2">Lay the cheque leaf flat and use a steel ruler in millimetres. Every value is measured from the <strong>top-left corner of the leaf</strong>: across from the left edge, and down from the top edge. Divide millimetres by 25.4 to get inches.</p>
                         <svg viewBox="0 0 880 470" class="measure-figure" role="img" aria-label="Demo cheque on inch rulers with numbered measuring points"><defs><marker id="f1ra1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#dc2626"/></marker><marker id="f1ra0" viewBox="0 0 10 10" refX="1" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M10 0L0 5L10 10z" fill="#dc2626"/></marker><marker id="f1ba1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#2563eb"/></marker><marker id="f1ba0" viewBox="0 0 10 10" refX="1" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M10 0L0 5L10 10z" fill="#2563eb"/></marker><marker id="f1oa1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#b45309"/></marker><marker id="f1oa0" viewBox="0 0 10 10" refX="1" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M10 0L0 5L10 10z" fill="#b45309"/></marker><pattern id="tx" x="70" y="0" width="10" height="10" patternUnits="userSpaceOnUse"><line x1="0.5" y1="5" x2="0.5" y2="10" stroke="#555"/></pattern><pattern id="txi" x="70" y="0" width="100" height="16" patternUnits="userSpaceOnUse"><line x1="0.5" y1="0" x2="0.5" y2="16" stroke="#111"/><line x1="50.5" y1="7" x2="50.5" y2="16" stroke="#333"/></pattern><pattern id="ty" x="0" y="50" width="10" height="10" patternUnits="userSpaceOnUse"><line x1="5" y1="0.5" x2="10" y2="0.5" stroke="#555"/></pattern><pattern id="tyi" x="0" y="50" width="16" height="100" patternUnits="userSpaceOnUse"><line x1="0" y1="0.5" x2="16" y2="0.5" stroke="#111"/><line x1="7" y1="50.5" x2="16" y2="50.5" stroke="#333"/></pattern></defs><rect x="70" y="34" width="751.0" height="16" fill="#f3f4f6"/><rect x="70" y="40" width="751.0" height="10" fill="url(#tx)"/><rect x="70" y="34" width="751.0" height="16" fill="url(#txi)"/><rect x="54" y="50" width="16" height="351.0" fill="#f3f4f6"/><rect x="60" y="50" width="10" height="351.0" fill="url(#ty)"/><rect x="54" y="50" width="16" height="351.0" fill="url(#tyi)"/><text x="73" y="29" text-anchor="start" font-size="11" fill="#111" font-family="Arial, sans-serif">0 in</text><text x="170" y="29" text-anchor="middle" font-size="11" fill="#111" font-family="Arial, sans-serif">1</text><text x="270" y="29" text-anchor="middle" font-size="11" fill="#111" font-family="Arial, sans-serif">2</text><text x="370" y="29" text-anchor="middle" font-size="11" fill="#111" font-family="Arial, sans-serif">3</text><text x="470" y="29" text-anchor="middle" font-size="11" fill="#111" font-family="Arial, sans-serif">4</text><text x="570" y="29" text-anchor="middle" font-size="11" fill="#111" font-family="Arial, sans-serif">5</text><text x="670" y="29" text-anchor="middle" font-size="11" fill="#111" font-family="Arial, sans-serif">6</text><text x="770" y="29" text-anchor="middle" font-size="11" fill="#111" font-family="Arial, sans-serif">7</text><text x="50" y="60" text-anchor="end" font-size="11" fill="#111" font-family="Arial, sans-serif">0</text><text x="50" y="154" text-anchor="end" font-size="11" fill="#111" font-family="Arial, sans-serif">1</text><text x="50" y="254" text-anchor="end" font-size="11" fill="#111" font-family="Arial, sans-serif">2</text><text x="50" y="354" text-anchor="end" font-size="11" fill="#111" font-family="Arial, sans-serif">3</text><rect x="70" y="50" width="750.0" height="350.0" rx="4" fill="#fdfcf5" stroke="#555"/><text x="90.0" y="86.0" font-size="17" font-weight="700" fill="#1e3a8a" font-family="Arial, sans-serif">DEMO BANK LTD.</text><text x="90.0" y="102.0" font-size="10" fill="#6b7280" font-family="Arial, sans-serif">Kathmandu Branch</text><text x="570.0" y="100.0" font-size="11" fill="#6b7280" font-family="Arial, sans-serif">Date</text><rect x="607.5" y="80.0" width="25" height="30" fill="#fff" stroke="#9ca3af"/><text x="620.0" y="101.0" text-anchor="middle" font-size="14.6" fill="#111" font-family="'Courier New', monospace">1</text><rect x="632.5" y="80.0" width="25" height="30" fill="#fff" stroke="#9ca3af"/><text x="645.0" y="101.0" text-anchor="middle" font-size="14.6" fill="#111" font-family="'Courier New', monospace">4</text><rect x="657.5" y="80.0" width="25" height="30" fill="#fff" stroke="#9ca3af"/><text x="670.0" y="101.0" text-anchor="middle" font-size="14.6" fill="#111" font-family="'Courier New', monospace">1</text><rect x="682.5" y="80.0" width="25" height="30" fill="#fff" stroke="#9ca3af"/><text x="695.0" y="101.0" text-anchor="middle" font-size="14.6" fill="#111" font-family="'Courier New', monospace">2</text><rect x="707.5" y="80.0" width="25" height="30" fill="#fff" stroke="#9ca3af"/><text x="720.0" y="101.0" text-anchor="middle" font-size="14.6" fill="#111" font-family="'Courier New', monospace">2</text><rect x="732.5" y="80.0" width="25" height="30" fill="#fff" stroke="#9ca3af"/><text x="745.0" y="101.0" text-anchor="middle" font-size="14.6" fill="#111" font-family="'Courier New', monospace">0</text><rect x="757.5" y="80.0" width="25" height="30" fill="#fff" stroke="#9ca3af"/><text x="770.0" y="101.0" text-anchor="middle" font-size="14.6" fill="#111" font-family="'Courier New', monospace">2</text><rect x="782.5" y="80.0" width="25" height="30" fill="#fff" stroke="#9ca3af"/><text x="795.0" y="101.0" text-anchor="middle" font-size="14.6" fill="#111" font-family="'Courier New', monospace">6</text><text x="620.0" y="119.0" text-anchor="middle" font-size="7" fill="#6b7280" font-family="Arial, sans-serif">D</text><text x="645.0" y="119.0" text-anchor="middle" font-size="7" fill="#6b7280" font-family="Arial, sans-serif">D</text><text x="670.0" y="119.0" text-anchor="middle" font-size="7" fill="#6b7280" font-family="Arial, sans-serif">M</text><text x="695.0" y="119.0" text-anchor="middle" font-size="7" fill="#6b7280" font-family="Arial, sans-serif">M</text><text x="720.0" y="119.0" text-anchor="middle" font-size="7" fill="#6b7280" font-family="Arial, sans-serif">Y</text><text x="745.0" y="119.0" text-anchor="middle" font-size="7" fill="#6b7280" font-family="Arial, sans-serif">Y</text><text x="770.0" y="119.0" text-anchor="middle" font-size="7" fill="#6b7280" font-family="Arial, sans-serif">Y</text><text x="795.0" y="119.0" text-anchor="middle" font-size="7" fill="#6b7280" font-family="Arial, sans-serif">Y</text><text x="90.0" y="147.0" font-size="11" fill="#6b7280" font-family="Arial, sans-serif">Pay</text><line x1="120.0" y1="149.0" x2="745.0" y2="149.0" stroke="#9ca3af"/><text x="750.0" y="147.0" font-size="10" fill="#6b7280" font-family="Arial, sans-serif">or Bearer</text><text x="220.0" y="147.0" font-size="14.6" fill="#111" font-family="'Courier New', monospace">**Ram Bahadur Thapa**</text><text x="90.0" y="169.0" font-size="11" fill="#6b7280" font-family="Arial, sans-serif">Rupees</text><line x1="145.0" y1="171.0" x2="595.0" y2="171.0" stroke="#9ca3af"/><line x1="90.0" y1="195.0" x2="470.0" y2="195.0" stroke="#9ca3af"/><text x="150.0" y="169.0" font-size="14.6" fill="#111" font-family="'Courier New', monospace">**Twelve Lakh Thirty Four Thousand Five Hundred</text><text x="150.0" y="193.0" font-size="14.6" fill="#111" font-family="'Courier New', monospace">Sixty Seven Rupees and 89/100 Only**</text><rect x="610.0" y="170.0" width="195.0" height="30" fill="#fff" stroke="#9ca3af"/><text x="613.0" y="180.0" font-size="8" fill="#6b7280" font-family="Arial, sans-serif">NPR</text><text x="707.5" y="189.0" text-anchor="middle" font-size="14.6" fill="#111" font-family="'Courier New', monospace">**12,34,567.89**</text><line x1="590.0" y1="315.0" x2="790.0" y2="315.0" stroke="#9ca3af"/><text x="690.0" y="329.0" text-anchor="middle" font-size="10" fill="#6b7280" font-family="Arial, sans-serif">Authorised Signature</text><text x="445.0" y="350.0" text-anchor="middle" font-size="8" fill="#6b7280" font-family="Arial, sans-serif">Please do not write or sign below this line</text><text x="445.0" y="382.0" text-anchor="middle" font-size="15" fill="#9ca3af" font-family="'Courier New', monospace">000123  044001234  01</text><line x1="607.5" y1="50" x2="607.5" y2="95.0" stroke="#dc2626" stroke-width="1" stroke-dasharray="3 3" opacity="0.7"/><line x1="70" y1="95.0" x2="607.5" y2="95.0" stroke="#dc2626" stroke-width="1" stroke-dasharray="3 3" opacity="0.7"/><circle cx="607.5" cy="95.0" r="3" fill="#dc2626"/><line x1="220.0" y1="50" x2="220.0" y2="149.0" stroke="#dc2626" stroke-width="1" stroke-dasharray="3 3" opacity="0.7"/><line x1="70" y1="149.0" x2="220.0" y2="149.0" stroke="#dc2626" stroke-width="1" stroke-dasharray="3 3" opacity="0.7"/><circle cx="220.0" cy="149.0" r="3" fill="#dc2626"/><line x1="150.0" y1="50" x2="150.0" y2="171.0" stroke="#dc2626" stroke-width="1" stroke-dasharray="3 3" opacity="0.7"/><line x1="70" y1="171.0" x2="150.0" y2="171.0" stroke="#dc2626" stroke-width="1" stroke-dasharray="3 3" opacity="0.7"/><circle cx="150.0" cy="171.0" r="3" fill="#dc2626"/><line x1="150.0" y1="50" x2="150.0" y2="195.0" stroke="#dc2626" stroke-width="1" stroke-dasharray="3 3" opacity="0.7"/><line x1="70" y1="195.0" x2="150.0" y2="195.0" stroke="#dc2626" stroke-width="1" stroke-dasharray="3 3" opacity="0.7"/><circle cx="150.0" cy="195.0" r="3" fill="#dc2626"/><line x1="610.0" y1="50" x2="610.0" y2="185.0" stroke="#dc2626" stroke-width="1" stroke-dasharray="3 3" opacity="0.7"/><line x1="70" y1="185.0" x2="610.0" y2="185.0" stroke="#dc2626" stroke-width="1" stroke-dasharray="3 3" opacity="0.7"/><circle cx="610.0" cy="185.0" r="3" fill="#dc2626"/><circle cx="82" cy="62" r="9" fill="#dc2626"/><text x="82" y="66" text-anchor="middle" font-size="11" font-weight="700" fill="#fff" font-family="Arial, sans-serif">1</text><circle cx="594.5" cy="111.0" r="9" fill="#dc2626"/><text x="594.5" y="115.0" text-anchor="middle" font-size="11" font-weight="700" fill="#fff" font-family="Arial, sans-serif">2</text><circle cx="207.0" cy="161.0" r="9" fill="#dc2626"/><text x="207.0" y="165.0" text-anchor="middle" font-size="11" font-weight="700" fill="#fff" font-family="Arial, sans-serif">3</text><circle cx="137.0" cy="183.0" r="9" fill="#dc2626"/><text x="137.0" y="187.0" text-anchor="middle" font-size="11" font-weight="700" fill="#fff" font-family="Arial, sans-serif">4</text><circle cx="137.0" cy="207.0" r="9" fill="#dc2626"/><text x="137.0" y="211.0" text-anchor="middle" font-size="11" font-weight="700" fill="#fff" font-family="Arial, sans-serif">5</text><circle cx="597.0" cy="201.0" r="9" fill="#dc2626"/><text x="597.0" y="205.0" text-anchor="middle" font-size="11" font-weight="700" fill="#fff" font-family="Arial, sans-serif">6</text><line x1="70" y1="422.0" x2="820.0" y2="422.0" stroke="#b45309" stroke-width="1.5" marker-start="url(#f1oa0)" marker-end="url(#f1oa1)"/><text x="445.0" y="440.0" text-anchor="middle" font-size="12" fill="#b45309" font-weight="700" font-family="Arial, sans-serif">Cheque width 7.5 in (190.5 mm)</text><line x1="842.0" y1="50" x2="842.0" y2="400.0" stroke="#b45309" stroke-width="1.5" marker-start="url(#f1oa0)" marker-end="url(#f1oa1)"/><text transform="translate(860.0 225.0) rotate(90)" text-anchor="middle" font-size="12" fill="#b45309" font-weight="700" font-family="Arial, sans-serif">Cheque height 3.5 in (88.9 mm)</text></svg>

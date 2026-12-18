@@ -1,0 +1,18 @@
+{
+  "name": "cheque-printing-software",
+  "version": "1.1.0",
+  "private": true,
+  "description": "Browser-based cheque printing helper: amount in words, per-bank print layouts, PDF/Excel export.",
+  "license": "MIT",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "test": "node --test",
+    "lint:syntax": "node --check app.js && node --check bs-calendar.js && node --check app.test.js && node --check dom.test.js",
+    "serve": "python3 -m http.server 8080"
+  },
+  "devDependencies": {
+    "jsdom": "^31.3.0"
+  }
+}

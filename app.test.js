@@ -1,7 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
-require('./bs-calendar.js');
+const BS_CAL = require('./bs-calendar.js');
 
 const {
   numberToWords,
@@ -36,7 +36,45 @@ const {
   normalizePrinter,
   DEFAULT_PRINTER,
   DEFAULT_LAYOUT,
+  parseAmount,
+  isValidDateIso,
+  nowIsoDate,
+  resolveChequeDate,
+  formatPrintedAt,
+  findDuplicateCheque,
+  normalizeChequeNo,
+  compareCheques,
+  fitTextDetailed,
+  validateLayout,
+  buildPrintPlan,
+  loadState,
+  saveState,
+  clearState,
+  parseStoredState,
+  createBackup,
+  importBackup,
+  buildExportRows,
+  stripControl,
+  uniqueStrings,
+  emptyState,
+  serializeState,
+  BACKUP_VERSION,
+  MAX_PAYEE_LEN,
+  LAYOUT_FIELDS,
 } = require('./app.js');
+
+// Minimal localStorage stand-in so persistence, corruption and quota paths are testable.
+function fakeStorage(initial) {
+  const map = new Map(Object.entries(initial || {}));
+  return {
+    getItem: (key) => (map.has(key) ? map.get(key) : null),
+    setItem: (key, value) => { map.set(key, String(value)); },
+    removeItem: (key) => { map.delete(key); },
+    key: (index) => Array.from(map.keys())[index] ?? null,
+    get length() { return map.size; },
+    _map: map,
+  };
+}
 
 test('numberToWords uses Indian/Nepali grouping', () => {
   assert.equal(numberToWords(0), 'Zero Rupees Only');
@@ -328,4 +366,475 @@ test('mmToLayoutInches converts ruler readings to layout values', () => {
   assert.equal(mmToLayoutInches(''), null);
   assert.equal(mmToLayoutInches(-1), null);
   assert.equal(mmToLayoutInches('abc'), null);
+});
+
+// ---------------------------------------------------------------------------
+// Amount/date parsing and validation (items 5, 21)
+// ---------------------------------------------------------------------------
+
+test('parseAmount accepts pasted values and rejects garbage', () => {
+  assert.equal(parseAmount('1,234.50'), 1234.5);
+  assert.equal(parseAmount('NPR 5,000'), 5000);
+  assert.equal(parseAmount('rs. 1 000'), 1000);
+  assert.equal(parseAmount(' 250.5 '), 250.5);
+  assert.equal(parseAmount(12), 12);
+  assert.equal(parseAmount(0), 0);
+  assert.ok(Number.isNaN(parseAmount('')));
+  assert.ok(Number.isNaN(parseAmount('abc')));
+  assert.ok(Number.isNaN(parseAmount('-')));
+  assert.ok(Number.isNaN(parseAmount(null)));
+});
+
+test('normalizeCheque keeps ids/print stamps and parses formatted amounts', () => {
+  const withCommas = normalizeCheque({ bankName: 'Nabil', payee: 'Ram', amount: '1,234.50', date: '2026-12-14', chequeType: 'Bearer' });
+  assert.equal(withCommas.amount, '1234.50');
+  assert.equal(withCommas.printedAt, '');
+  assert.match(withCommas.id, /^[A-Za-z0-9-]{6,40}$/);
+
+  const kept = normalizeCheque({ id: 'abc-123456', printedAt: '2026-12-14T09:31:00', bankName: 'Nabil', payee: 'Ram', amount: '10', date: '2026-12-14' });
+  assert.equal(kept.id, 'abc-123456');
+  assert.equal(kept.printedAt, '2026-12-14T09:31:00');
+
+  // A bad/legacy id is replaced so edits and prints can key off it.
+  assert.notEqual(normalizeCheque({ id: 'x' }).id, 'x');
+});
+
+test('isValidDateIso rejects impossible and out-of-range dates', () => {
+  assert.equal(isValidDateIso('2026-12-14'), true);
+  assert.equal(isValidDateIso('2024-02-29'), true);
+  assert.equal(isValidDateIso('2025-02-29'), false);
+  assert.equal(isValidDateIso('2025-02-31'), false);
+  assert.equal(isValidDateIso('2025-13-01'), false);
+  assert.equal(isValidDateIso('hello'), false);
+  assert.equal(isValidDateIso('1899-12-31'), false);
+  assert.equal(isValidDateIso('14-12-2026'), false);
+  assert.equal(isValidDateIso(''), false);
+  assert.equal(isValidDateIso(null), false);
+});
+
+test('nowIsoDate uses the local calendar day', () => {
+  const d = new Date(2026, 11, 14, 23, 30, 0);
+  assert.equal(nowIsoDate(d), '2026-12-14');
+});
+
+test('validateCheque rejects impossible dates, over-long text and bad cheque numbers', () => {
+  const base = { bankName: 'Nabil', payee: 'Ram', amount: '10.00', date: '2026-12-14', chequeType: 'Bearer' };
+  const impossible = validateCheque(normalizeCheque(Object.assign({}, base, { date: '2025-02-31' })));
+  assert.equal(impossible.ok, false);
+  assert.ok(impossible.errors.some((e) => e.includes('calendar date')));
+
+  const garbageDate = validateCheque(normalizeCheque(Object.assign({}, base, { date: 'hello' })));
+  assert.equal(garbageDate.ok, false);
+
+  const longPayee = validateCheque(normalizeCheque(Object.assign({}, base, { payee: 'x'.repeat(MAX_PAYEE_LEN + 1) })));
+  assert.equal(longPayee.ok, false);
+  assert.ok(longPayee.errors.some((e) => e.includes('Payee name')));
+
+  const badNo = validateCheque(normalizeCheque(Object.assign({}, base, { chequeNo: '0001/2 3' })));
+  assert.equal(badNo.ok, false);
+
+  const unparseable = validateCheque(
+    normalizeCheque(Object.assign({}, base, { amount: 'twelve' })),
+    { rawAmount: 'twelve' }
+  );
+  assert.equal(unparseable.ok, false);
+  assert.ok(unparseable.errors.some((e) => e.includes('commas are allowed')));
+  // An untouched, empty amount field says "required" instead of talking about formatting.
+  const missing = validateCheque(normalizeCheque(Object.assign({}, base, { amount: '' })), { rawAmount: '' });
+  assert.ok(missing.errors.some((e) => e.includes('Amount is required')));
+
+  // Pasted "1,234.50" is valid, not silently dropped.
+  const pasted = validateCheque(normalizeCheque(Object.assign({}, base, { amount: '1,234.50' })));
+  assert.equal(pasted.ok, true);
+});
+
+test('resolveChequeDate flags BS dates it cannot convert instead of printing AD', () => {
+  const ok = resolveChequeDate('2026-12-14', 'BS');
+  assert.deepEqual({ display: ok.display, mode: ok.printedMode, ok: ok.ok }, { display: '28-08-2083', mode: 'BS', ok: true });
+
+  const failed = resolveChequeDate('1800-01-01', 'BS');
+  assert.equal(failed.ok, false);
+  assert.equal(failed.printedMode, 'AD');
+  assert.ok(failed.reason.includes('2000-2199'));
+
+  // AD records always resolve.
+  assert.equal(resolveChequeDate('2026-12-14', 'AD').ok, true);
+});
+
+test('formatPrintedAt renders a readable stamp or nothing', () => {
+  assert.equal(formatPrintedAt(''), '');
+  assert.equal(formatPrintedAt('not-a-date'), '');
+  assert.equal(formatPrintedAt(undefined), '');
+  assert.equal(formatPrintedAt('2026-12-14T09:31:00'), '14-12-2026 09:31');
+});
+
+// ---------------------------------------------------------------------------
+// Duplicate cheque numbers (item 7)
+// ---------------------------------------------------------------------------
+
+test('findDuplicateCheque matches bank + cheque number, ignoring case and spaces', () => {
+  const cheques = [{ id: 'a1', bankName: 'Nabil Bank', chequeNo: '000123' }];
+  assert.equal(findDuplicateCheque(cheques, { bankName: 'Nabil Bank', chequeNo: '000 123' }).id, 'a1');
+  assert.equal(findDuplicateCheque(cheques, { bankName: 'nabil bank', chequeNo: '000123' }).id, 'a1');
+  assert.equal(findDuplicateCheque(cheques, { bankName: 'Sanima Bank', chequeNo: '000123' }), null);
+  assert.equal(findDuplicateCheque(cheques, { bankName: 'Nabil Bank', chequeNo: '000124' }), null);
+  // Editing the same record must not flag itself.
+  assert.equal(findDuplicateCheque(cheques, { bankName: 'Nabil Bank', chequeNo: '000123' }, 'a1'), null);
+  // Blank cheque numbers never count as duplicates.
+  assert.equal(findDuplicateCheque(cheques, { bankName: 'Nabil Bank', chequeNo: '' }), null);
+  assert.equal(normalizeChequeNo(" '000 123 "), '000123');
+});
+
+// ---------------------------------------------------------------------------
+// Font fitting + overflow reporting (item 4)
+// ---------------------------------------------------------------------------
+
+test('fitTextDetailed reports text that cannot be shrunk enough to fit', () => {
+  const measureAt = (px) => (s) => s.length * px * 0.6;
+  assert.deepEqual(fitTextDetailed('Short name', { startPx: 14, widthPx: 500, measureAt }), { size: 14, fits: true });
+
+  const overflow = fitTextDetailed('x'.repeat(200), { startPx: 14, widthPx: 100, measureAt });
+  assert.equal(overflow.size, 8);
+  assert.equal(overflow.fits, false);
+
+  // Two-line amount-in-words that still needs three lines at the minimum size.
+  const wordsOverflow = fitTextDetailed('word '.repeat(80), { startPx: 14, widthPx: 150, maxLines: 2, measureAt });
+  assert.equal(wordsOverflow.fits, false);
+});
+
+// ---------------------------------------------------------------------------
+// Layout merge + validation (items 6, 12)
+// ---------------------------------------------------------------------------
+
+test('blank layout fields inherit the default instead of erasing it', () => {
+  const saved = { __default__: { date: { top: null }, payee: { width: null, top: 2 } } };
+  const layout = getLayout(saved, null);
+  assert.equal(layout.date.top, DEFAULT_LAYOUT.date.top);
+  assert.equal(layout.payee.width, DEFAULT_LAYOUT.payee.width);
+  assert.equal(layout.payee.top, 2);
+});
+
+test('blank layout fields on a bank profile inherit the bank preset', () => {
+  const presetTop = findBankPreset('Rastriya Banijya Bank').layout.payee.top;
+  const layout = getLayout({ RBB: { payee: { top: null } } }, 'RBB');
+  assert.equal(layout.payee.top, presetTop);
+});
+
+test('validateLayout accepts the defaults and warns about unusable layouts', () => {
+  assert.deepEqual(validateLayout(DEFAULT_LAYOUT, DEFAULT_PRINTER), { ok: true, warnings: [] });
+
+  const boxFormat = JSON.parse(JSON.stringify(DEFAULT_LAYOUT));
+  boxFormat.date.format = 'DD-MM-YYYY';
+  const boxCheck = validateLayout(boxFormat, DEFAULT_PRINTER);
+  assert.equal(boxCheck.ok, false);
+  assert.ok(boxCheck.warnings.some((w) => w.includes('DDMMYYYY')));
+
+  const offPage = JSON.parse(JSON.stringify(DEFAULT_LAYOUT));
+  offPage.payee.left = 6;
+  offPage.payee.width = 5;
+  const offCheck = validateLayout(offPage, DEFAULT_PRINTER);
+  assert.ok(offCheck.warnings.some((w) => w.includes('past the')));
+
+  const zeroWidth = JSON.parse(JSON.stringify(DEFAULT_LAYOUT));
+  zeroWidth.amount.width = 0;
+  assert.ok(validateLayout(zeroWidth, DEFAULT_PRINTER).warnings.some((w) => w.includes('Width must be greater than 0')));
+
+  // Leaf wider than the paper it prints on would be clipped.
+  const wideLeaf = JSON.parse(JSON.stringify(DEFAULT_LAYOUT));
+  wideLeaf.page = { width: 8.5, height: 3.5 };
+  const wideCheck = validateLayout(wideLeaf, { paper: 'A4', align: 'center' });
+  assert.ok(wideCheck.warnings.some((w) => w.includes('wider than A4')));
+  // Choosing cheque-sized paper removes that warning.
+  assert.deepEqual(validateLayout(wideLeaf, { paper: 'cheque' }).warnings.filter((w) => w.includes('wider than')), []);
+
+  assert.equal(validateLayout(null).ok, false);
+});
+
+test('validateLayout checks every documented field', () => {
+  assert.deepEqual(LAYOUT_FIELDS, ['date', 'payee', 'amountWords', 'amount', 'acPayee']);
+  LAYOUT_FIELDS.forEach((field) => {
+    const broken = JSON.parse(JSON.stringify(DEFAULT_LAYOUT));
+    broken[field].left = -1;
+    assert.ok(validateLayout(broken, DEFAULT_PRINTER).warnings.some((w) => w.includes('Left must not be negative')), field);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Print geometry (item 14)
+// ---------------------------------------------------------------------------
+
+test('buildPrintPlan maps each cheque to a sheet, position and named @page', () => {
+  const cheque = normalizeCheque({ bankName: 'Nabil', payee: 'Ram', amount: '10', date: '2026-12-14' });
+  const plan = buildPrintPlan([
+    { cheque, layout: DEFAULT_LAYOUT, pageSize: { width: 7.5, height: 3.5 } },
+    { cheque, layout: DEFAULT_LAYOUT, pageSize: { width: 8, height: 3.5 } },
+    { cheque, layout: DEFAULT_LAYOUT, pageSize: { width: 7.5, height: 3.5 } },
+  ], { paper: 'A4', align: 'center' });
+
+  assert.equal(plan.pages.length, 3);
+  // All three print on the same physical sheet, so one @page rule is enough.
+  assert.equal(plan.pages[0].pageName, 'cheque-size-0');
+  assert.equal(plan.pages[1].pageName, 'cheque-size-0');
+  assert.equal(plan.pageRules.length, 1);
+  assert.ok(plan.pageRules[0].includes('size: A4 portrait'));
+  assert.equal(plan.fallbackCss, 'A4 portrait');
+
+  // 7.5in leaf centred on 8.27in A4, and an 8in leaf sits further left.
+  assert.deepEqual(plan.pages[0].chequeRect, { left: 0.385, top: 0, width: 7.5, height: 3.5 });
+  assert.equal(plan.pages[1].chequeRect.left, 0.135);
+  assert.equal(plan.pages[0].layoutCheck.ok, true);
+  assert.equal(plan.pages[0].dateCheck.ok, true);
+
+  // With cheque-sized paper each leaf size becomes its own @page rule.
+  const customSheets = buildPrintPlan([
+    { cheque, layout: DEFAULT_LAYOUT, pageSize: { width: 7.5, height: 3.5 } },
+    { cheque, layout: DEFAULT_LAYOUT, pageSize: { width: 8, height: 3.5 } },
+    { cheque, layout: DEFAULT_LAYOUT, pageSize: { width: 7.5, height: 3.5 } },
+  ], { paper: 'cheque', align: 'center' });
+  assert.deepEqual(customSheets.pages.map((p) => p.pageName), ['cheque-size-0', 'cheque-size-1', 'cheque-size-0']);
+  assert.equal(customSheets.pageRules.length, 2);
+  assert.ok(customSheets.pageRules[0].includes('size: 7.5in 3.5in'));
+  assert.deepEqual(customSheets.pages[0].chequeRect, { left: 0, top: 0, width: 7.5, height: 3.5 });
+});
+
+test('buildPrintPlan carries date and layout problems through to the caller', () => {
+  const bsCheque = normalizeCheque({ bankName: 'Nabil', payee: 'Ram', amount: '10', date: '1800-01-01', dateMode: 'BS' });
+  const brokenLayout = JSON.parse(JSON.stringify(DEFAULT_LAYOUT));
+  brokenLayout.payee.width = 99;
+  const plan = buildPrintPlan([{ cheque: bsCheque, layout: brokenLayout, pageSize: { width: 7.5, height: 3.5 } }], DEFAULT_PRINTER);
+
+  assert.equal(plan.pages[0].dateCheck.ok, false);
+  assert.equal(plan.pages[0].layoutCheck.ok, false);
+  assert.ok(plan.pages[0].layoutCheck.warnings.length > 0);
+});
+
+test('buildPrintPlan ignores incomplete items', () => {
+  assert.deepEqual(buildPrintPlan([null, {}, { cheque: {} }], DEFAULT_PRINTER).pages, []);
+  assert.equal(buildPrintPlan(undefined, DEFAULT_PRINTER).pageRules.length, 0);
+});
+
+// ---------------------------------------------------------------------------
+// Storage: success, failure, corruption (items 2, 3)
+// ---------------------------------------------------------------------------
+
+test('saveState then loadState round-trips records, balances, layouts and printer', () => {
+  const store = fakeStorage();
+  const state = emptyState();
+  state.cheques = [normalizeCheque({ bankName: 'Nabil', payee: 'Ram', amount: '1234.50', date: '2026-12-14', chequeNo: '000123' })];
+  state.bankBalances = { Nabil: 3765.5 };
+  state.layouts = { Nabil: { payee: { top: 1.5 } } };
+  state.printer = { paper: 'Letter', align: 'left', offsetX: 0.1, offsetY: -0.05 };
+
+  assert.deepEqual(saveState(state, store), { ok: true });
+  const loaded = loadState(store);
+  assert.equal(loaded.status.ok, true);
+  assert.equal(loaded.state.cheques.length, 1);
+  assert.equal(loaded.state.cheques[0].id, state.cheques[0].id, 'ids survive a reload');
+  assert.equal(loaded.state.cheques[0].amount, '1234.50');
+  assert.equal(loaded.state.bankBalances.Nabil, 3765.5);
+  assert.deepEqual(loaded.state.layouts, { Nabil: { payee: { top: 1.5 } } });
+  assert.deepEqual(loaded.state.printer, { paper: 'Letter', align: 'left', offsetX: 0.1, offsetY: -0.05 });
+  assert.equal(JSON.parse(store.getItem('cheque-printing-software:v1')).version, BACKUP_VERSION);
+});
+
+test('loadState reports an empty store without an error', () => {
+  const loaded = loadState(fakeStorage());
+  assert.equal(loaded.state, null);
+  assert.deepEqual(loaded.status, { ok: true, empty: true });
+});
+
+test('loadState keeps unreadable data and reports corruption instead of discarding it', () => {
+  const store = fakeStorage({ 'cheque-printing-software:v1': '{"cheques": [oops' });
+  const loaded = loadState(store);
+  assert.equal(loaded.state, null);
+  assert.equal(loaded.status.ok, false);
+  assert.equal(loaded.status.reason, 'corrupt');
+  assert.match(loaded.status.message, /could not be read/);
+  // The original key is left alone and a timestamped copy is kept.
+  assert.equal(store.getItem('cheque-printing-software:v1'), '{"cheques": [oops');
+  assert.ok(loaded.status.backupKey);
+  assert.equal(store.getItem(loaded.status.backupKey), '{"cheques": [oops');
+});
+
+test('loadState treats non-object JSON as corrupt', () => {
+  ['[1,2,3]', '42', '"text"', 'null'].forEach((raw) => {
+    const loaded = loadState(fakeStorage({ 'cheque-printing-software:v1': raw }));
+    assert.equal(loaded.status.reason, 'corrupt', raw);
+  });
+});
+
+test('loadState survives storage that throws or is missing', () => {
+  const throwing = {
+    getItem: () => { throw new Error('blocked'); },
+    setItem: () => {},
+    removeItem: () => {},
+  };
+  assert.equal(loadState(throwing).status.reason, 'unavailable');
+  assert.equal(loadState(null).state, null);
+  // Explicit null storage also reports unavailable rather than pretending to have data.
+  assert.equal(loadState(null).status.ok, false);
+});
+
+test('saveState reports quota/blocked failures instead of swallowing them', () => {
+  const full = {
+    getItem: () => null,
+    setItem: () => { throw new Error('QuotaExceededError'); },
+    removeItem: () => {},
+  };
+  const result = saveState(emptyState(), full);
+  assert.equal(result.ok, false);
+  assert.equal(result.reason, 'quota');
+  assert.match(result.message, /could not save/);
+
+  const missing = saveState(emptyState(), null);
+  assert.equal(missing.ok, false);
+  assert.equal(missing.reason, 'unavailable');
+});
+
+test('clearState removes the stored record only', () => {
+  const store = fakeStorage({ 'cheque-printing-software:v1': '{"cheques":[]}', other: 'keep' });
+  clearState(store);
+  assert.equal(store.getItem('cheque-printing-software:v1'), null);
+  assert.equal(store.getItem('other'), 'keep');
+});
+
+test('parseStoredState rejects junk payloads', () => {
+  assert.ok(parseStoredState('').error);
+  assert.ok(parseStoredState('nope').error);
+  assert.ok(parseStoredState('[1,2]').error);
+  assert.deepEqual(parseStoredState('{"cheques":[]}').state.cheques, []);
+});
+
+test('serializeState always writes a versioned, normalized payload', () => {
+  const payload = serializeState({ cheques: undefined, bankBalances: undefined, printer: { paper: 'nope' } });
+  assert.equal(payload.version, BACKUP_VERSION);
+  assert.deepEqual(payload.cheques, []);
+  assert.deepEqual(payload.bankBalances, {});
+  assert.deepEqual(payload.printer, DEFAULT_PRINTER);
+});
+
+// ---------------------------------------------------------------------------
+// Backup / restore (item 13)
+// ---------------------------------------------------------------------------
+
+test('createBackup and importBackup round-trip the whole state', () => {
+  const state = emptyState();
+  state.cheques = [normalizeCheque({ bankName: 'Nabil', payee: 'Ram', amount: '500', date: '2026-12-14' })];
+  state.bankBalances = { Nabil: 9500 };
+  state.layouts = { Nabil: { date: { top: 0.5 } } };
+  state.printer = { paper: 'cheque', align: 'center', offsetX: 0, offsetY: 0 };
+
+  const json = createBackup(state, '2026-12-14T00:00:00.000Z');
+  const parsed = JSON.parse(json);
+  assert.equal(parsed.app, 'cheque-printing-software');
+  assert.equal(parsed.exportedAt, '2026-12-14T00:00:00.000Z');
+
+  const imported = importBackup(json);
+  assert.equal(imported.ok, true);
+  assert.equal(imported.state.cheques.length, 1);
+  assert.equal(imported.state.cheques[0].id, state.cheques[0].id);
+  assert.deepEqual(imported.state.layouts, state.layouts);
+  assert.deepEqual(imported.state.bankBalances, state.bankBalances);
+  assert.deepEqual(imported.state.printer, state.printer);
+});
+
+test('importBackup explains why a file is rejected', () => {
+  assert.equal(importBackup('').ok, false);
+  assert.match(importBackup('not json').errors[0], /valid JSON/);
+  assert.match(importBackup('[]').errors[0], /does not contain/);
+  assert.match(importBackup('{"bankBalances":{}}').errors[0], /no "cheques"/);
+
+  const badRecord = JSON.stringify({ cheques: [{ bankName: '', payee: '', amount: '0', date: '2025-02-31' }] });
+  const result = importBackup(badRecord);
+  assert.equal(result.ok, false);
+  assert.match(result.errors[0], /^Record 1:/);
+});
+
+test('importBackup accepts records written before ids existed', () => {
+  const legacy = JSON.stringify({ cheques: [{ bankName: 'Nabil', payee: 'Ram', amount: '100', date: '2026-12-14' }] });
+  const result = importBackup(legacy);
+  assert.equal(result.ok, true);
+  assert.match(result.state.cheques[0].id, /^[A-Za-z0-9-]{6,40}$/);
+});
+
+// ---------------------------------------------------------------------------
+// Export sanitization (item 19)
+// ---------------------------------------------------------------------------
+
+test('sanitizeForCell blocks formulas hidden behind whitespace or control characters', () => {
+  assert.equal(sanitizeForCell(' =SUM(A1:A2)'), "'=SUM(A1:A2)");
+  assert.equal(sanitizeForCell('\t=cmd'), "'=cmd");
+  assert.equal(sanitizeForCell('NPR 100'), 'NPR 100');
+  assert.equal(sanitizeForCell('  spaced name  '), 'spaced name');
+  assert.equal(stripControl('a\u0000b\u001fc'), 'a b c');
+  assert.equal(uniqueStrings(['a', 'b', 'a', '', null, 'b']).join(','), 'a,b');
+});
+
+test('buildExportRows includes the printed stamp and readable fields', () => {
+  const rows = buildExportRows([
+    normalizeCheque({ bankName: 'Nabil', payee: 'Ram', amount: '1234.5', date: '2026-12-14', printedAt: '2026-12-14T09:31:00', chequeNo: '000123' }),
+  ]);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0]['Amount (NPR)'], '1234.50');
+  assert.equal(rows[0]['Amount in Words'], numberToWords('1234.50'));
+  assert.equal(rows[0].Printed, '14-12-2026 09:31');
+  assert.equal(rows[0]['Cheque No'], '000123');
+  assert.deepEqual(buildExportRows([]), []);
+});
+
+// ---------------------------------------------------------------------------
+// BS calendar data integrity (item 20)
+// ---------------------------------------------------------------------------
+
+test('BS calendar table is internally consistent', () => {
+  const years = Object.keys(BS_CAL.BS_CAL_L).map(Number);
+  assert.equal(years.length, 200);
+  assert.equal(Math.min(...years), 2000);
+  assert.equal(Math.max(...years), 2199);
+  assert.equal(BS_CAL.BS_CAL_VERIFIED_THROUGH, 2090);
+
+  years.forEach((y) => {
+    const months = BS_CAL.BS_CAL_L[y];
+    assert.equal(months.length, 12, 'year ' + y);
+    months.forEach((days, index) => {
+      assert.ok(days >= 29 && days <= 32, 'year ' + y + ' month ' + (index + 1) + ' = ' + days);
+    });
+    const total = months.reduce((a, b) => a + b, 0);
+    assert.ok(total === 365 || total === 366, 'year ' + y + ' totals ' + total);
+  });
+});
+
+test('BS calendar conversions stay monotonic and cover the documented range', () => {
+  let previous = -Infinity;
+  for (let y = 2000; y <= 2199; y++) {
+    const ts = BS_CAL.bsCal2ad(y, 1, 1);
+    assert.ok(ts > previous, 'year ' + y + ' must start after ' + (y - 1));
+    previous = ts;
+    // Every year start round-trips back to Baisakh 1.
+    assert.deepEqual(BS_CAL.ad2bsCal(ts), { y, m: 1, d: 1 });
+  }
+  // Out-of-range and invalid month/day inputs are rejected, not silently wrapped.
+  assert.equal(BS_CAL.bsCal2ad(1999, 1, 1), null);
+  assert.equal(BS_CAL.bsCal2ad(2200, 1, 1), null);
+  assert.equal(BS_CAL.bsCal2ad(2081, 1, 32), null);
+  assert.equal(BS_CAL.ad2bsCal(Date.UTC(1900, 0, 1)), null);
+  assert.equal(BS_CAL.ad2bsCal(Date.UTC(2300, 0, 1)), null);
+});
+
+// ---------------------------------------------------------------------------
+// Display sorting keeps records (and their numbers) intact (item 18)
+// ---------------------------------------------------------------------------
+
+test('compareCheques sorts for display without touching the records', () => {
+  const a = normalizeCheque({ bankName: 'Sanima Bank', payee: 'Beta', amount: '200', date: '2026-12-15' });
+  const b = normalizeCheque({ bankName: 'Nabil Bank', payee: 'Alpha', amount: '1000.50', date: '2026-12-14' });
+
+  assert.deepEqual([a, b].sort((x, y) => compareCheques(x, y, 'amount-desc')).map((c) => c.payee), ['Alpha', 'Beta']);
+  assert.deepEqual([a, b].sort((x, y) => compareCheques(x, y, 'amount-asc')).map((c) => c.payee), ['Beta', 'Alpha']);
+  assert.deepEqual([a, b].sort((x, y) => compareCheques(x, y, 'date-desc')).map((c) => c.payee), ['Beta', 'Alpha']);
+  assert.deepEqual([a, b].sort((x, y) => compareCheques(x, y, 'date-asc')).map((c) => c.payee), ['Alpha', 'Beta']);
+  assert.deepEqual([a, b].sort((x, y) => compareCheques(x, y, 'bank')).map((c) => c.payee), ['Alpha', 'Beta']);
+  // Unknown mode is a no-op, which keeps the record order stable.
+  assert.equal(compareCheques(a, b, undefined), 0);
+  assert.equal(compareCheques(a, b, 'record'), 0);
 });

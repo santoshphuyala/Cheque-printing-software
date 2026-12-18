@@ -33,6 +33,54 @@
     return n.toFixed(2);
   }
 
+  /**
+   * Parse what people actually type or paste: "1,234.50", "NPR 5000", "Rs. 1,000", " 250.5 ".
+   * Returns NaN (not 0) for anything that is not a number after cleanup, so callers can tell
+   * "missing" from "malformed".
+   */
+  function parseAmount(value) {
+    if (typeof value === 'number') return value;
+    let s = String(value == null ? '' : value).trim();
+    if (!s) return NaN;
+    s = s.replace(/^(?:npr|rs|inr|रु)\.?\s*/i, '');
+    s = s.replace(/[\s,_]/g, '');
+    if (s === '' || s === '-' || s === '.' || s === '-.') return NaN;
+    return Number(s);
+  }
+
+  // Strict YYYY-MM-DD that also exists on the calendar (rejects 2025-02-31).
+  function isValidDateIso(value) {
+    if (typeof value !== 'string') return false;
+    const m = value.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (!m) return false;
+    const y = Number(m[1]);
+    const mo = Number(m[2]);
+    const d = Number(m[3]);
+    if (y < 1900 || y > 2199 || mo < 1 || mo > 12 || d < 1 || d > 31) return false;
+    const dt = new Date(Date.UTC(y, mo - 1, d));
+    return dt.getUTCFullYear() === y && dt.getUTCMonth() === mo - 1 && dt.getUTCDate() === d;
+  }
+
+  // ISO date for the browser's local "today" (not UTC, so a Kathmandu evening is not yesterday).
+  function nowIsoDate(date) {
+    const d = date || new Date();
+    return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+  }
+
+  function generateId() {
+    try {
+      if (typeof crypto !== 'undefined' && crypto && typeof crypto.randomUUID === 'function') {
+        return crypto.randomUUID();
+      }
+    } catch (e) { /* ignore */ }
+    return 'c' + Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
+  }
+
+  function normalizeId(value) {
+    const s = String(value == null ? '' : value).trim();
+    return /^[A-Za-z0-9-]{6,40}$/.test(s) ? s : generateId();
+  }
+
   function formatIndianNumber(value) {
     const fixed = formatAmount(value);
     if (!fixed) return '';
@@ -127,28 +175,72 @@
     return integerToIndianWords(integer) + ' ' + rupeeLabel + ' and ' + decimal + '/100 Only';
   }
 
+  const MAX_NAME_LEN = 80;
+  const MAX_PAYEE_LEN = 120;
+  const CHEQUE_NO_PATTERN = /^[A-Za-z0-9-]{1,30}$/;
+
   function normalizeCheque(raw) {
+    const src = raw && typeof raw === 'object' ? raw : {};
     return {
-      bankName: String((raw && raw.bankName) || '').trim(),
-      payee: String((raw && raw.payee) || '').trim(),
-      amount: formatAmount(raw && raw.amount),
-      date: String((raw && raw.date) || '').trim(),
-      dateMode: (raw && raw.dateMode === 'BS') ? 'BS' : 'AD',
-      chequeType: String((raw && raw.chequeType) || 'Bearer').trim() || 'Bearer',
-      ifsc: String((raw && raw.ifsc) || '').trim(),
-      accountNo: String((raw && raw.accountNo) || '').trim(),
-      chequeNo: String((raw && raw.chequeNo) || '').trim(),
+      id: normalizeId(src.id),
+      bankName: String(src.bankName || '').trim(),
+      payee: String(src.payee || '').trim(),
+      amount: formatAmount(parseAmount(src.amount)),
+      date: String(src.date || '').trim(),
+      dateMode: src.dateMode === 'BS' ? 'BS' : 'AD',
+      chequeType: String(src.chequeType || 'Bearer').trim() || 'Bearer',
+      ifsc: String(src.ifsc || '').trim(),
+      accountNo: String(src.accountNo || '').trim(),
+      chequeNo: String(src.chequeNo || '').trim(),
+      printedAt: String(src.printedAt || '').trim(),
     };
   }
 
-  function validateCheque(cheque) {
+  function validateCheque(cheque, options) {
     const errors = [];
+    const rawAmount = options && options.rawAmount != null ? String(options.rawAmount).trim() : '';
     if (!cheque.bankName) errors.push('Bank name is required.');
+    else if (cheque.bankName.length > MAX_NAME_LEN) errors.push('Bank name must be ' + MAX_NAME_LEN + ' characters or fewer.');
+
     if (!cheque.payee) errors.push('Payee name is required.');
-    if (!isValidAmount(cheque.amount)) errors.push('Amount must be a number greater than 0 and at most ' + formatAmount(MAX_AMOUNT) + '.');
+    else if (cheque.payee.length > MAX_PAYEE_LEN) errors.push('Payee name must be ' + MAX_PAYEE_LEN + ' characters or fewer.');
+
+    if (cheque.amount === '' || cheque.amount == null) {
+      errors.push(rawAmount
+        ? 'Amount must be a number, for example 5000.50 (commas are allowed).'
+        : 'Amount is required.');
+    } else if (!Number.isFinite(roundMoney(cheque.amount))) {
+      errors.push('Amount must be a number, for example 5000.50 (commas are allowed).');
+    } else if (!isValidAmount(cheque.amount)) {
+      errors.push('Amount must be greater than 0 and at most ' + formatAmount(MAX_AMOUNT) + '.');
+    }
+
     if (!cheque.date) errors.push('Date is required.');
+    else if (!isValidDateIso(cheque.date)) errors.push('Date must be a real calendar date in YYYY-MM-DD form.');
+
     if (!cheque.chequeType) errors.push('Cheque type is required.');
+    if (cheque.chequeNo && !CHEQUE_NO_PATTERN.test(cheque.chequeNo)) {
+      errors.push('Cheque number may only contain letters, digits and dashes (max 30 characters).');
+    }
     return { ok: errors.length === 0, errors };
+  }
+
+  /**
+   * Finds another record with the same bank + cheque number, so the same leaf is not printed twice.
+   * Cheque numbers are compared ignoring case, spaces and leading apostrophes.
+   */
+  function findDuplicateCheque(cheques, cheque, ignoreId) {
+    const wantedNo = normalizeChequeNo(cheque && cheque.chequeNo);
+    if (!wantedNo) return null;
+    const wantedBank = normalizeBankKey(cheque && cheque.bankName);
+    return (cheques || []).find((c) => {
+      if (!c || c.id === ignoreId) return false;
+      return normalizeChequeNo(c.chequeNo) === wantedNo && normalizeBankKey(c.bankName) === wantedBank;
+    }) || null;
+  }
+
+  function normalizeChequeNo(value) {
+    return String(value == null ? '' : value).replace(/[\s'"]/g, '').toLowerCase();
   }
 
   /**
@@ -205,6 +297,7 @@
         bsCalLens: g.bsCalLens,
         y0: Number(g.BS_CAL_Y0) || 2000,
         y1: Number(g.BS_CAL_Y1) || 2199,
+        verifiedThrough: Number(g.BS_CAL_VERIFIED_THROUGH) || 0,
       };
     }
     return null;
@@ -239,12 +332,38 @@
     return `${dd}-${mm}-${yy}`;
   }
 
-  function formatChequeDate(isoDate, dateMode) {
+  /**
+   * Resolve the date that will be printed. `ok: false` means the record asks for BS but the
+   * bundled calendar cannot convert it, so the caller must NOT silently print the AD date.
+   */
+  function resolveChequeDate(isoDate, dateMode) {
     if (dateMode === 'BS') {
       const bs = adIsoToBs(isoDate);
-      if (bs) return formatBsDate(bs);
+      if (bs) return { display: formatBsDate(bs), printedMode: 'BS', ok: true, reason: '' };
+      return {
+        display: formatDateDisplay(isoDate),
+        printedMode: 'AD',
+        ok: false,
+        reason: 'BS conversion is unavailable for ' + (isoDate || 'this date') + ' (calendar data covers 2000-2199 BS).',
+      };
     }
-    return formatDateDisplay(isoDate);
+    return { display: formatDateDisplay(isoDate), printedMode: 'AD', ok: true, reason: '' };
+  }
+
+  function formatChequeDate(isoDate, dateMode) {
+    return resolveChequeDate(isoDate, dateMode).display;
+  }
+
+  // "14-12-2026 09:31" for the printed stamp, or '' when there is none.
+  function formatPrintedAt(value) {
+    if (typeof value !== 'string' || !value.trim()) return '';
+    const d = new Date(value);
+    if (!Number.isFinite(d.getTime())) return '';
+    const dd = String(d.getDate()).padStart(2, '0');
+    const mm = String(d.getMonth() + 1).padStart(2, '0');
+    const hh = String(d.getHours()).padStart(2, '0');
+    const mi = String(d.getMinutes()).padStart(2, '0');
+    return dd + '-' + mm + '-' + d.getFullYear() + ' ' + hh + ':' + mi;
   }
 
   const DATE_FORMATS = ['DD-MM-YYYY', 'DD/MM/YYYY', 'DDMMYYYY'];
@@ -300,6 +419,23 @@
     return minPx;
   }
 
+  /**
+   * fitFontSize plus a "did it really fit?" answer. At minPx the text can still be too wide,
+   * so printing code must warn instead of silently letting it overlap the next field.
+   */
+  function fitTextDetailed(text, opts) {
+    const size = fitFontSize(text, opts);
+    const measure = opts.measureAt(size);
+    const maxLines = opts.maxLines || 1;
+    const indentPx = opts.indentPx || 0;
+    const otherWidthPx = opts.otherWidthPx || opts.widthPx;
+    const fits = maxLines > 1
+      ? wrapTextLines(text, opts.widthPx - indentPx, otherWidthPx, measure).length <= maxLines
+        && wrapTextLines(text, opts.widthPx - indentPx, otherWidthPx, measure).every((line, i) => measure(line) <= (i === 0 ? opts.widthPx - indentPx : otherWidthPx))
+      : measure(text) <= opts.widthPx;
+    return { size, fits };
+  }
+
   function formatDateDisplay(isoDate) {
     // Keep ISO (YYYY-MM-DD) as the canonical stored value, but display as DD-MM-YYYY
     // which is common on Nepali cheques. If not ISO, return as-is.
@@ -309,20 +445,32 @@
     return m[3] + '-' + m[2] + '-' + m[1];
   }
 
-  function escapeHtml(str) {
-    return String(str)
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;')
-      .replace(/'/g, '&#39;');
+  // Removes control characters that would corrupt a PDF text run or a spreadsheet cell.
+  function stripControl(value) {
+    return String(value == null ? '' : value).replace(/[\u0000-\u001f\u007f]/g, ' ').trim();
   }
 
+  /**
+   * Prevents spreadsheet formula injection. A leading space or tab before "=" is as dangerous
+   * as a leading "=", so the guard inspects the first visible character and keeps the text.
+   */
   function sanitizeForCell(value) {
-    // Prevent spreadsheet formula injection on CSV/Excel export.
-    const s = String(value == null ? '' : value);
-    if (/^[=+\-@\t\r]/.test(s)) return "'" + s;
-    return s;
+    const s = stripControl(value);
+    if (!s) return '';
+    return /^[=+\-@]/.test(s) ? "'" + s : s;
+  }
+
+  // De-duplicates warning strings while keeping the order they were found in.
+  function uniqueStrings(list) {
+    const seen = Object.create(null);
+    const out = [];
+    (list || []).forEach((item) => {
+      const key = String(item == null ? '' : item).trim();
+      if (!key || seen[key]) return;
+      seen[key] = true;
+      out.push(key);
+    });
+    return out;
   }
 
   // ---------------------------
@@ -576,15 +724,24 @@
   // Priority: saved bank profile > saved default profile > built-in bank preset > NRB standard.
   // A saved default wins over presets so existing calibrations are never changed silently.
   function getLayout(layouts, bankName) {
-    const custom = layouts && ((bankName && layouts[bankName]) || layouts['__default__']);
-    const preset = custom ? null : findBankPreset(bankName);
+    const bankProfile = layouts && bankName ? layouts[bankName] : null;
+    const defaultProfile = layouts ? layouts['__default__'] : null;
+    const custom = bankProfile || defaultProfile;
+    // A bank-specific profile inherits that bank's preset; a shared default profile inherits
+    // the NRB standard, so adding a bank profile cannot silently re-align other banks.
+    const preset = (bankProfile || !custom) ? findBankPreset(bankName) : null;
     const base = JSON.parse(JSON.stringify(preset ? preset.layout : DEFAULT_LAYOUT));
     if (!custom) return base;
-    // shallow-merge per field
+    // Merge per field, skipping blank (null) values: the form says "leave blank to use the
+    // default", so a blank input must inherit the base value instead of erasing it.
     Object.keys(base).forEach((key) => {
-      if (custom[key] && typeof custom[key] === 'object') {
-        base[key] = Object.assign({}, base[key], custom[key]);
-      }
+      const saved = custom[key];
+      if (!saved || typeof saved !== 'object') return;
+      const merged = Object.assign({}, base[key]);
+      Object.keys(saved).forEach((prop) => {
+        if (saved[prop] !== null && saved[prop] !== undefined) merged[prop] = saved[prop];
+      });
+      base[key] = merged;
     });
     return base;
   }
@@ -657,46 +814,307 @@
   }
 
   // ---------------------------
+  // Layout validation + print geometry (pure, so print output can be tested in Node)
+  // ---------------------------
+  const LAYOUT_FIELDS = ['date', 'payee', 'amountWords', 'amount', 'acPayee'];
+  const LAYOUT_FIELD_LABELS = {
+    date: 'Date',
+    payee: 'Payee',
+    amountWords: 'Amount in words',
+    amount: 'Amount',
+    acPayee: 'A/C Payee mark',
+  };
+
+  /**
+   * Catches layouts that would print something unusable or land off the leaf.
+   * Returns warnings (not errors): the caller decides whether to block a save.
+   */
+  function validateLayout(layout, printer) {
+    const warnings = [];
+    if (!layout || typeof layout !== 'object') return { ok: false, warnings: ['Layout is missing.'] };
+    const page = layout.page || {};
+    const pageW = Number(page.width);
+    const pageH = Number(page.height);
+    if (!(pageW > 0)) warnings.push('Cheque width must be greater than 0.');
+    if (!(pageH > 0)) warnings.push('Cheque height must be greater than 0.');
+
+    LAYOUT_FIELDS.forEach((key) => {
+      const field = layout[key] || {};
+      const label = LAYOUT_FIELD_LABELS[key];
+      const left = field.left == null ? NaN : Number(field.left);
+      const top = field.top == null ? NaN : Number(field.top);
+      const width = field.width == null ? NaN : Number(field.width);
+      if (Number.isFinite(left) && left < 0) warnings.push(label + ': Left must not be negative.');
+      if (Number.isFinite(top) && top < 0) warnings.push(label + ': Top must not be negative.');
+      if (Number.isFinite(width) && width <= 0) warnings.push(label + ': Width must be greater than 0.');
+      if (pageW > 0 && Number.isFinite(left) && Number.isFinite(width) && width > 0 && left + width > pageW + 1e-9) {
+        warnings.push(label + ': right edge (' + (left + width).toFixed(2) + ' in) is past the ' + pageW.toFixed(2) + ' in cheque edge.');
+      }
+      if (pageH > 0 && Number.isFinite(top) && top > pageH) warnings.push(label + ': top is below the bottom of the cheque.');
+    });
+
+    // Date boxes print one character per box, so the format must be plain digits.
+    const date = layout.date || {};
+    const boxWidth = Number(date.boxWidth);
+    if (boxWidth > 0) {
+      if (date.format && date.format !== 'DDMMYYYY') {
+        warnings.push('Date boxes need the DDMMYYYY date format; ' + date.format + ' does not fit one character per box.');
+      }
+      if (pageW > 0 && Number.isFinite(Number(date.left)) && Number(date.left) + boxWidth * 8 > pageW + 1e-9) {
+        warnings.push('Date boxes (8 × ' + boxWidth.toFixed(3) + ' in) run past the right edge of the cheque.');
+      }
+    }
+
+    const words = layout.amountWords || {};
+    if (Number(words.line2Width) > 0 && pageW > 0 && Number(words.left) + Number(words.line2Width) > pageW + 1e-9) {
+      warnings.push('Amount in words: line 2 width runs past the right edge of the cheque.');
+    }
+
+    // A leaf wider than the paper it is printed on gets clipped at the sheet edge.
+    const p = normalizePrinter(printer);
+    const sheet = PAPER_SIZES[p.paper];
+    if (sheet && pageW > 0) {
+      if (pageW > sheet.width + 1e-9) {
+        warnings.push('Cheque width (' + pageW.toFixed(2) + ' in) is wider than ' + p.paper + ' (' + sheet.width + ' in), so the right edge will be clipped. Use "Cheque size" paper or a wider sheet.');
+      }
+      if (pageH > sheet.height + 1e-9) {
+        warnings.push('Cheque height (' + pageH.toFixed(2) + ' in) is taller than ' + p.paper + ', so the bottom will be clipped.');
+      }
+    }
+    return { ok: warnings.length === 0, warnings };
+  }
+
+  /**
+   * Pure print plan: the physical sheet for each cheque, where the cheque sits on it, the
+   * @page rules to inject, and per-cheque warnings. The DOM printer consumes this, so the
+   * geometry can be regression-tested without a browser.
+   */
+  function buildPrintPlan(items, printer) {
+    const p = normalizePrinter(printer);
+    const pages = [];
+    const sizeNames = {};
+    (items || []).forEach((item) => {
+      if (!item || !item.cheque || !item.layout || !item.pageSize) return;
+      const sheet = getPrintSheet(p, item.pageSize);
+      if (!sizeNames[sheet.css]) {
+        sizeNames[sheet.css] = 'cheque-size-' + Object.keys(sizeNames).length;
+      }
+      pages.push({
+        cheque: item.cheque,
+        layout: item.layout,
+        pageSize: item.pageSize,
+        sheet,
+        pageName: sizeNames[sheet.css],
+        chequeRect: {
+          left: sheet.left,
+          top: sheet.top,
+          width: item.pageSize.width,
+          height: item.pageSize.height,
+        },
+        layoutCheck: validateLayout(item.layout, p),
+        dateCheck: resolveChequeDate(item.cheque.date, item.cheque.dateMode),
+      });
+    });
+    return {
+      printer: p,
+      pages,
+      pageRules: Object.keys(sizeNames).map((css) => '@page ' + sizeNames[css] + ' { size: ' + css + '; margin: 0; }'),
+      fallbackCss: pages.length ? pages[0].sheet.css : 'A4 portrait',
+    };
+  }
+
+  // ---------------------------
   // Storage
   // ---------------------------
+  // Every storage function takes an optional `storage` (localStorage-compatible) so the
+  // persistence and recovery paths can be tested in Node with a fake.
   const STORAGE_KEY = 'cheque-printing-software:v1';
+  const BACKUP_VERSION = 1;
 
-  function loadState() {
+  function emptyState() {
+    return { cheques: [], bankBalances: {}, layouts: {}, printer: normalizePrinter(DEFAULT_PRINTER) };
+  }
+
+  function defaultStorage() {
     try {
-      const raw = localStorage.getItem(STORAGE_KEY);
-      if (!raw) return null;
-      const parsed = JSON.parse(raw);
-      if (!parsed || typeof parsed !== 'object') return null;
-      const cheques = Array.isArray(parsed.cheques) ? parsed.cheques.map(normalizeCheque) : [];
-      const bankBalances = (parsed.bankBalances && typeof parsed.bankBalances === 'object') ? parsed.bankBalances : {};
-      const layouts = (parsed.layouts && typeof parsed.layouts === 'object') ? parsed.layouts : {};
-      // coerce balances to numbers
-      const cleanBalances = {};
-      Object.keys(bankBalances).forEach((k) => {
-        const n = roundMoney(bankBalances[k]);
-        cleanBalances[k] = Number.isFinite(n) ? n : 0;
-      });
-      return { cheques, bankBalances: cleanBalances, layouts, printer: normalizePrinter(parsed.printer) };
+      if (typeof localStorage === 'undefined' || !localStorage) return null;
+      return localStorage;
     } catch (e) {
+      // Access can throw when storage is blocked by browser settings.
       return null;
     }
   }
 
-  function saveState(state) {
+  function coerceState(parsed) {
+    const src = parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+    const cheques = Array.isArray(src.cheques) ? src.cheques.map(normalizeCheque) : [];
+    const bankBalances = (src.bankBalances && typeof src.bankBalances === 'object' && !Array.isArray(src.bankBalances)) ? src.bankBalances : {};
+    const layouts = (src.layouts && typeof src.layouts === 'object' && !Array.isArray(src.layouts)) ? src.layouts : {};
+    const cleanBalances = {};
+    Object.keys(bankBalances).forEach((k) => {
+      const n = roundMoney(bankBalances[k]);
+      cleanBalances[k] = Number.isFinite(n) ? n : 0;
+    });
+    // Older records have no id; normalizeCheque assigns one so edits/prints can be keyed by id.
+    return { cheques, bankBalances: cleanBalances, layouts, printer: normalizePrinter(src.printer) };
+  }
+
+  function parseStoredState(raw) {
+    if (typeof raw !== 'string' || !raw.trim()) return { error: 'There is no saved data.' };
+    let parsed;
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify({
-        cheques: state.cheques,
-        bankBalances: state.bankBalances,
-        layouts: state.layouts || {},
-        printer: normalizePrinter(state.printer),
-      }));
+      parsed = JSON.parse(raw);
     } catch (e) {
-      // ignore quota/private mode errors; app still works in-memory
+      return { error: 'The saved data is not valid JSON.' };
+    }
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return { error: 'The saved data is not a cheque record store.' };
+    }
+    return { state: coerceState(parsed) };
+  }
+
+  function loadState(storage) {
+    const store = storage || defaultStorage();
+    if (!store) {
+      return {
+        state: null,
+        status: {
+          ok: false,
+          reason: 'unavailable',
+          message: 'Browser storage is not available in this browser or window, so nothing will be saved. Download a backup before closing the tab.',
+        },
+      };
+    }
+    let raw = null;
+    try {
+      raw = store.getItem(STORAGE_KEY);
+    } catch (e) {
+      return { state: null, status: { ok: false, reason: 'unavailable', message: 'Browser storage could not be read, so nothing will be saved.' } };
+    }
+    if (!raw) return { state: null, status: { ok: true, empty: true } };
+
+    const parsed = parseStoredState(raw);
+    if (parsed.error) {
+      // Keep the unreadable payload so a later save cannot destroy the only copy.
+      const backupKey = STORAGE_KEY + ':corrupt:' + Date.now();
+      let backedUp = false;
+      try {
+        store.setItem(backupKey, raw);
+        backedUp = true;
+      } catch (e) { /* ignore: quota already exceeded */ }
+      return {
+        state: null,
+        status: {
+          ok: false,
+          reason: 'corrupt',
+          backupKey: backedUp ? backupKey : null,
+          message: 'Saved cheque data could not be read (' + parsed.error + ')' +
+            (backedUp ? ' A copy was kept under "' + backupKey + '".' : '') +
+            ' Starting empty; restore a backup if you have one.',
+        },
+      };
+    }
+    return { state: parsed.state, status: { ok: true } };
+  }
+
+  function serializeState(state) {
+    const src = state || {};
+    return {
+      version: BACKUP_VERSION,
+      cheques: Array.isArray(src.cheques) ? src.cheques : [],
+      bankBalances: src.bankBalances || {},
+      layouts: src.layouts || {},
+      printer: normalizePrinter(src.printer),
+    };
+  }
+
+  function saveState(state, storage) {
+    const store = storage || defaultStorage();
+    if (!store) return { ok: false, reason: 'unavailable', message: 'Browser storage is not available.' };
+    try {
+      store.setItem(STORAGE_KEY, JSON.stringify(serializeState(state)));
+      return { ok: true };
+    } catch (e) {
+      return {
+        ok: false,
+        reason: 'quota',
+        message: 'the browser could not save (storage may be full or blocked in private mode).',
+      };
     }
   }
 
-  function clearState() {
-    try { localStorage.removeItem(STORAGE_KEY); } catch (e) { /* ignore */ }
+  function clearState(storage) {
+    const store = storage || defaultStorage();
+    if (!store) return;
+    try { store.removeItem(STORAGE_KEY); } catch (e) { /* ignore */ }
+  }
+
+  /**
+   * Display-order comparator for the records table. Never mutates state: each row keeps its
+   * stable id and its original record number, so sorting cannot misfile a cheque.
+   */
+  function compareCheques(a, b, mode) {
+    switch (mode) {
+      case 'date-asc': return String(a.date).localeCompare(String(b.date));
+      case 'date-desc': return String(b.date).localeCompare(String(a.date));
+      case 'amount-asc': return roundMoney(a.amount) - roundMoney(b.amount);
+      case 'amount-desc': return roundMoney(b.amount) - roundMoney(a.amount);
+      case 'bank': return String(a.bankName).localeCompare(String(b.bankName)) || String(a.payee).localeCompare(String(b.payee));
+      default: return 0;
+    }
+  }
+
+  // Rows for the PDF/Excel exports. Pure so the export contract can be tested.
+  function buildExportRows(cheques) {
+    return (cheques || []).map((cheque, index) => ({
+      '#': index + 1,
+      Bank: cheque.bankName,
+      Payee: cheque.payee,
+      'Amount (NPR)': formatAmount(cheque.amount),
+      'Amount in Words': numberToWords(cheque.amount),
+      'Date Mode': cheque.dateMode || 'AD',
+      'Date (AD ISO)': cheque.date,
+      'Date (Display)': formatChequeDate(cheque.date, cheque.dateMode),
+      Type: cheque.chequeType,
+      IFSC: cheque.ifsc,
+      'Account No': cheque.accountNo,
+      'Cheque No': cheque.chequeNo,
+      Printed: formatPrintedAt(cheque.printedAt),
+    }));
+  }
+
+  // Full-state backup: records + balances + layout calibrations + printer settings.
+  // The PDF/Excel exports deliberately contain only records, so this is the recoverable copy.
+  function createBackup(state, exportedAt) {
+    const payload = serializeState(state);
+    return JSON.stringify(Object.assign({
+      app: 'cheque-printing-software',
+      exportedAt: exportedAt || new Date().toISOString(),
+    }, payload), null, 2);
+  }
+
+  function importBackup(text) {
+    if (typeof text !== 'string' || !text.trim()) return { ok: false, errors: ['The backup file is empty.'] };
+    let parsed;
+    try {
+      parsed = JSON.parse(text);
+    } catch (e) {
+      return { ok: false, errors: ['The backup file is not valid JSON.'] };
+    }
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return { ok: false, errors: ['The backup file does not contain a cheque backup.'] };
+    }
+    if (!Array.isArray(parsed.cheques)) {
+      return { ok: false, errors: ['The backup file has no "cheques" list.'] };
+    }
+    const state = coerceState(parsed);
+    const errors = [];
+    state.cheques.forEach((cheque, index) => {
+      const check = validateCheque(cheque);
+      if (!check.ok) errors.push('Record ' + (index + 1) + ': ' + check.errors.join(' '));
+    });
+    if (errors.length) return { ok: false, errors: errors.slice(0, 10) };
+    return { ok: true, state };
   }
 
   // ---------------------------
@@ -708,13 +1126,13 @@
       { bankName: 'Sanima Bank', payee: 'Jane Smith', amount: '10000.75', date: '2025-05-01', chequeType: 'Bearer', ifsc: 'SNB0005678', accountNo: '123456789012', chequeNo: '000002' },
       { bankName: 'Nabil Bank', payee: 'Alice Brown', amount: '3000.25', date: '2025-06-01', chequeType: 'Order', ifsc: 'NBL0001234', accountNo: '987654321098', chequeNo: '000003' },
     ].map(normalizeCheque);
+    // Records + balances only: the caller keeps the user's saved layout profiles.
     return {
       cheques,
       bankBalances: {
         'Nabil Bank': roundMoney(15000 - 5000.50 - 3000.25),
         'Sanima Bank': roundMoney(15000 - 10000.75),
       },
-      layouts: {},
     };
   }
 
@@ -739,6 +1157,9 @@
     const accountNoInput = document.getElementById('accountNo');
     const chequeNoInput = document.getElementById('chequeNo');
     const tbody = document.getElementById('chequeTableBody');
+    const filterInput = document.getElementById('chequeFilter');
+    const sortSelect = document.getElementById('chequeSort');
+    const selectAll = document.getElementById('selectAllCheques');
     const printableArea = document.getElementById('printableArea');
     const formTitle = document.getElementById('formTitle');
     const submitBtn = document.getElementById('submitBtn');
@@ -755,20 +1176,43 @@
 
     if (!form || !tbody || !printableArea) return;
 
-    let state = loadState() || { cheques: [], bankBalances: {}, layouts: {}, printer: normalizePrinter() };
-    let editIndex = null;
+    const loaded = loadState();
+    let state = loaded.state || emptyState();
+    let editId = null;
 
     function setStatus(message, type) {
       if (!statusEl) return;
-      statusEl.textContent = message || '';
+      const prefix = type === 'error' ? 'Error: ' : (type === 'warn' ? 'Warning: ' : '');
+      statusEl.textContent = message ? prefix + message : '';
       statusEl.className = 'status-message ' + (type ? 'status-' + type : '');
+      // Errors interrupt a screen reader; everything else is announced politely.
+      statusEl.setAttribute('aria-live', type === 'error' ? 'assertive' : 'polite');
       if (message) {
         clearTimeout(setStatus._t);
-        setStatus._t = setTimeout(() => { statusEl.textContent = ''; statusEl.className = 'status-message'; }, 4000);
+        setStatus._t = setTimeout(() => { statusEl.textContent = ''; statusEl.className = 'status-message'; }, 8000);
       }
     }
 
-    function persist() { saveState(state); }
+    // Returns true when the state reached storage. Never claims success when it did not.
+    function persist() {
+      const result = saveState(state);
+      if (!result.ok) {
+        setStatus('Not saved: ' + result.message + ' Download a backup (Records → Download Backup) before closing this tab.', 'error');
+      }
+      return result.ok;
+    }
+
+    // Sets the success message only if the data actually reached storage (persist() reports
+    // the failure itself when it does not).
+    function persistThen(successMessage) {
+      if (!persist()) return false;
+      setStatus(successMessage, 'success');
+      return true;
+    }
+
+    function chequeById(id) {
+      return state.cheques.find((c) => c.id === id) || null;
+    }
 
     function getAllBankNames() {
       const names = new Set(Object.keys(state.bankBalances || {}));
@@ -841,8 +1285,12 @@
       const m = Number(bsMonthSelect && bsMonthSelect.value);
       const d = Number(bsDaySelect && bsDaySelect.value);
       const ad = bsToAdIso(y, m, d);
+      const cal = getBsCalendar();
+      const projected = cal && cal.verifiedThrough && y > cal.verifiedThrough
+        ? ' — projected calendar (verified through ' + cal.verifiedThrough + ' BS)'
+        : '';
       if (ad) {
-        bsDateHint.textContent = 'AD equivalent: ' + formatDateDisplay(ad) + ' (' + ad + ')';
+        bsDateHint.textContent = 'AD equivalent: ' + formatDateDisplay(ad) + ' (' + ad + ')' + projected;
       } else {
         bsDateHint.textContent = 'Select a valid BS date (calendar data covers 2000-2199 BS).';
       }
@@ -923,8 +1371,9 @@
 
         // When editing the same bank, show the balance available for this cheque
         // (current stored balance + the old cheque amount being edited).
-        if (editIndex !== null && state.cheques[editIndex] && state.cheques[editIndex].bankName === bankName) {
-          displayBalance = roundMoney(displayBalance + roundMoney(state.cheques[editIndex].amount));
+        const editing = editId !== null ? chequeById(editId) : null;
+        if (editing && editing.bankName === bankName) {
+          displayBalance = roundMoney(displayBalance + roundMoney(editing.amount));
           bankBalanceHint.textContent = 'Available balance for this bank (current balance + this cheque\'s original amount). The updated amount will be deducted on save.';
         } else if (typed) {
           bankBalanceHint.textContent = existing
@@ -1010,7 +1459,7 @@
 
     function resetForm() {
       form.reset();
-      editIndex = null;
+      editId = null;
       formTitle.textContent = 'Create Cheque';
       submitBtn.textContent = 'Add Cheque';
       cancelEditBtn.style.display = 'none';
@@ -1021,8 +1470,7 @@
       bankBalanceHint.textContent = '';
       setDateMode('AD');
       // Keep BS selectors in sync with today's date for convenience.
-      const today = new Date();
-      const todayIso = today.getFullYear() + '-' + String(today.getMonth() + 1).padStart(2, '0') + '-' + String(today.getDate()).padStart(2, '0');
+      const todayIso = nowIsoDate();
       if (dateInput) dateInput.value = todayIso;
       if (adIsoToBs(todayIso)) {
         setBsFromAdIso(todayIso);
@@ -1032,10 +1480,14 @@
       refreshLayoutBankOptions();
     }
 
-    function startEdit(index) {
-      const cheque = state.cheques[index];
+    function rowNumberFor(id) {
+      return state.cheques.findIndex((c) => c.id === id) + 1;
+    }
+
+    function startEdit(id) {
+      const cheque = chequeById(id);
       if (!cheque) return;
-      editIndex = index;
+      editId = cheque.id;
       bankNameInput.value = '';
       updateBankDropdown();
       bankSelect.value = cheque.bankName;
@@ -1047,38 +1499,56 @@
       accountNoInput.value = cheque.accountNo;
       chequeNoInput.value = cheque.chequeNo;
       showBankBalanceForSelection();
-      formTitle.textContent = 'Edit Cheque #' + (index + 1);
+      const rowNo = rowNumberFor(cheque.id);
+      formTitle.textContent = 'Edit Cheque #' + rowNo;
       submitBtn.textContent = 'Update Cheque';
       cancelEditBtn.style.display = 'inline-block';
-      setStatus('Editing cheque #' + (index + 1) + '. Make changes and click Update Cheque.', 'info');
+      setStatus('Editing cheque #' + rowNo + '. Make changes and click Update Cheque.', 'info');
       form.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+
+    function matchesFilter(cheque, needle) {
+      if (!needle) return true;
+      return [cheque.bankName, cheque.payee, cheque.chequeNo, cheque.amount, cheque.chequeType]
+        .some((value) => String(value == null ? '' : value).toLowerCase().indexOf(needle) !== -1);
     }
 
     function renderCheques() {
       tbody.innerHTML = '';
-      if (state.cheques.length === 0) {
+      const needle = (filterInput && filterInput.value ? filterInput.value : '').trim().toLowerCase();
+      const rows = state.cheques
+        .map((cheque, index) => ({ cheque, index }))
+        .filter((row) => matchesFilter(row.cheque, needle));
+      const sortMode = (sortSelect && sortSelect.value) || 'record';
+      if (sortMode !== 'record') rows.sort((a, b) => compareCheques(a.cheque, b.cheque, sortMode));
+
+      if (state.cheques.length === 0 || rows.length === 0) {
         const tr = document.createElement('tr');
         const td = document.createElement('td');
-        td.colSpan = 8;
+        td.colSpan = 9;
         td.className = 'text-muted text-center py-3';
-        td.textContent = 'No cheques yet. Add a cheque above, or load sample data.';
+        td.textContent = state.cheques.length === 0
+          ? 'No cheques yet. Add a cheque above, or load sample data.'
+          : 'No cheques match "' + (filterInput ? filterInput.value.trim() : '') + '".';
         tr.appendChild(td);
         tbody.appendChild(tr);
+        if (selectAll) selectAll.checked = false;
         return;
       }
 
-      state.cheques.forEach((cheque, index) => {
+      rows.forEach(({ cheque, index }) => {
         const tr = document.createElement('tr');
 
         const tdSelect = document.createElement('td');
         const cb = document.createElement('input');
         cb.type = 'checkbox';
-        cb.className = 'cheque-select';
-        cb.dataset.index = String(index);
-        cb.setAttribute('aria-label', 'Select cheque ' + (index + 1));
+        cb.className = 'form-check-input cheque-select';
+        cb.dataset.id = cheque.id;
+        cb.setAttribute('aria-label', 'Select cheque ' + (index + 1) + ' for ' + cheque.bankName);
         tdSelect.appendChild(cb);
         tr.appendChild(tdSelect);
 
+        const printed = formatPrintedAt(cheque.printedAt);
         const values = [
           String(index + 1),
           cheque.bankName,
@@ -1086,33 +1556,39 @@
           'NPR ' + formatAmount(cheque.amount),
           formatChequeDate(cheque.date, cheque.dateMode) + (cheque.dateMode === 'BS' ? ' (BS)' : ' (AD)'),
           cheque.chequeType,
+          printed || '—',
         ];
-        values.forEach((v) => {
+        values.forEach((v, valueIndex) => {
           const td = document.createElement('td');
           td.textContent = v;
+          if (valueIndex === 6) {
+            td.className = printed ? 'printed-cell text-success' : 'printed-cell text-muted';
+            td.title = printed ? 'Marked as printed when the print dialog opened.' : 'Not printed yet.';
+          }
           tr.appendChild(td);
         });
 
         const tdActions = document.createElement('td');
         tdActions.className = 'actions-cell';
+        const id = cheque.id;
 
         const editBtn = document.createElement('button');
         editBtn.type = 'button';
         editBtn.className = 'btn btn-warning btn-sm me-1 mb-1';
         editBtn.textContent = 'Edit';
-        editBtn.addEventListener('click', () => startEdit(index));
+        editBtn.addEventListener('click', () => startEdit(id));
 
         const deleteBtn = document.createElement('button');
         deleteBtn.type = 'button';
         deleteBtn.className = 'btn btn-danger btn-sm me-1 mb-1';
         deleteBtn.textContent = 'Delete';
-        deleteBtn.addEventListener('click', () => deleteCheque(index));
+        deleteBtn.addEventListener('click', () => deleteCheque(id));
 
         const printBtn = document.createElement('button');
         printBtn.type = 'button';
         printBtn.className = 'btn btn-info btn-sm mb-1';
         printBtn.textContent = 'Print';
-        printBtn.addEventListener('click', () => printCheques([index]));
+        printBtn.addEventListener('click', () => printCheques([id]));
 
         tdActions.appendChild(editBtn);
         tdActions.appendChild(deleteBtn);
@@ -1121,35 +1597,32 @@
 
         tbody.appendChild(tr);
       });
+
+      if (selectAll) {
+        const boxes = Array.from(tbody.querySelectorAll('.cheque-select'));
+        selectAll.checked = boxes.length > 0 && boxes.every((b) => b.checked);
+      }
     }
 
-    function deleteCheque(index) {
-      const cheque = state.cheques[index];
+    function deleteCheque(id) {
+      const cheque = chequeById(id);
       if (!cheque) return;
-      const ok = window.confirm('Delete cheque #' + (index + 1) + ' for "' + cheque.payee + '"?');
+      const rowNo = rowNumberFor(id);
+      const ok = window.confirm('Delete cheque #' + rowNo + ' for "' + cheque.payee + '"?' +
+        (formatPrintedAt(cheque.printedAt) ? '\n\nIt is marked as printed (' + formatPrintedAt(cheque.printedAt) + ').' : ''));
       if (!ok) return;
 
       state.bankBalances = computeBalancesAfterDelete(state.bankBalances, cheque);
-      state.cheques.splice(index, 1);
+      state.cheques = state.cheques.filter((c) => c.id !== id);
 
-      // Fix editIndex after deletion
-      let deletedWhileEditing = false;
-      if (editIndex !== null) {
-        if (editIndex === index) {
-          resetForm();
-          deletedWhileEditing = true;
-        } else if (editIndex > index) {
-          editIndex -= 1;
-          formTitle.textContent = 'Edit Cheque #' + (editIndex + 1);
-        }
-      }
+      const deletedWhileEditing = editId === id;
+      if (deletedWhileEditing) resetForm();
 
-      persist();
       updateBankDropdown();
       renderCheques();
-      setStatus(deletedWhileEditing
+      persistThen(deletedWhileEditing
         ? 'The cheque being edited was deleted. Bank balance restored.'
-        : 'Cheque deleted. Bank balance restored.', 'success');
+        : 'Cheque deleted. Bank balance restored.');
     }
 
     function getFormCheque() {
@@ -1175,7 +1648,7 @@
       e.preventDefault();
 
       const cheque = getFormCheque();
-      const validation = validateCheque(cheque);
+      const validation = validateCheque(cheque, { rawAmount: amountInput.value });
       if (!validation.ok) {
         // Make BS date error clearer
         if (!cheque.date && cheque.dateMode === 'BS') {
@@ -1194,81 +1667,87 @@
         return;
       }
 
-      const amountNum = roundMoney(cheque.amount);
-      const typedBank = bankNameInput.value.trim();
-      const openingBalanceRaw = bankBalanceInput.value;
-      const openingBalance = openingBalanceRaw === '' ? 0 : roundMoney(openingBalanceRaw);
-
-      if (editIndex === null) {
-        // ADD
-        const bankExists = Object.prototype.hasOwnProperty.call(state.bankBalances, cheque.bankName);
-        let baseBalance;
-        if (!bankExists) {
-          // New bank: initialize opening balance from the input (default 0).
-          baseBalance = Number.isFinite(openingBalance) ? openingBalance : 0;
-        } else if (openingBalanceRaw !== '' && Number.isFinite(openingBalance)) {
-          // Existing bank: respect an explicit balance value so users can correct it.
-          baseBalance = openingBalance;
-        } else {
-          baseBalance = roundMoney(state.bankBalances[cheque.bankName] || 0);
-        }
-
-        const currentBalance = roundMoney(baseBalance);
-        if (amountNum > currentBalance) {
-          const proceed = window.confirm(
-            'Warning: cheque amount (NPR ' + formatAmount(amountNum) + ') exceeds the current balance (NPR ' + formatAmount(currentBalance) + ') for ' + cheque.bankName + '.\n\nDo you want to continue anyway?'
-          );
-          if (!proceed) return;
-        }
-
-        const nextBalances = Object.assign({}, state.bankBalances);
-        nextBalances[cheque.bankName] = roundMoney(currentBalance - amountNum);
-        state.bankBalances = nextBalances;
-        state.cheques.push(cheque);
-        setStatus('Cheque added.', 'success');
-      } else {
-        // EDIT
-        const oldCheque = state.cheques[editIndex];
-        if (!oldCheque) {
-          setStatus('The cheque being edited no longer exists.', 'error');
-          resetForm();
-          return;
-        }
-
-        // Work on a copy so a cancelled confirmation does not mutate state.
-        const baseBalances = Object.assign({}, state.bankBalances);
-        const targetBankExists = Object.prototype.hasOwnProperty.call(baseBalances, cheque.bankName);
-        if (!targetBankExists) {
-          // Brand new bank: initialize from opening balance input.
-          baseBalances[cheque.bankName] = Number.isFinite(openingBalance) ? openingBalance : 0;
-        } else if (cheque.bankName !== oldCheque.bankName && openingBalanceRaw !== '' && Number.isFinite(openingBalance)) {
-          // Editing to a different existing bank: allow the balance field to correct that bank.
-          baseBalances[cheque.bankName] = openingBalance;
-        } else if (cheque.bankName === oldCheque.bankName && openingBalanceRaw !== '' && Number.isFinite(openingBalance)) {
-          // Same-bank edit: the field shows the available balance (stored balance + original amount),
-          // so convert it back to a stored balance before restore+deduct.
-          baseBalances[cheque.bankName] = roundMoney(openingBalance - roundMoney(oldCheque.amount));
-        }
-
-        const availableForNew = (oldCheque.bankName === cheque.bankName)
-          ? roundMoney((baseBalances[oldCheque.bankName] || 0) + roundMoney(oldCheque.amount))
-          : roundMoney(baseBalances[cheque.bankName] || 0);
-
-        if (amountNum > availableForNew) {
-          const proceed = window.confirm(
-            'Warning: cheque amount (NPR ' + formatAmount(amountNum) + ') exceeds the available balance (NPR ' + formatAmount(availableForNew) + ') for ' + cheque.bankName + '.\n\nDo you want to continue anyway?'
-          );
-          if (!proceed) return;
-        }
-
-        state.bankBalances = computeBalancesAfterEdit(baseBalances, oldCheque, cheque);
-        state.cheques[editIndex] = cheque;
-        setStatus('Cheque updated.', 'success');
+      const editing = editId !== null ? chequeById(editId) : null;
+      if (editId !== null && !editing) {
+        setStatus('The cheque being edited no longer exists.', 'error');
+        resetForm();
+        return;
       }
 
-      persist();
+      // Same bank + same cheque number on another record usually means the same leaf twice.
+      const duplicate = findDuplicateCheque(state.cheques, cheque, editing ? editing.id : null);
+      if (duplicate) {
+        const printedLabel = formatPrintedAt(duplicate.printedAt);
+        const proceed = window.confirm(
+          'Cheque No ' + cheque.chequeNo + ' is already recorded for ' + duplicate.bankName +
+          ' (row ' + rowNumberFor(duplicate.id) + (printedLabel ? ', marked printed ' + printedLabel : '') + ').\n\n' +
+          'Recording the same cheque number twice is usually a mistake. Save it anyway?'
+        );
+        if (!proceed) return;
+      }
+
+      const amountNum = roundMoney(cheque.amount);
+      const openingBalanceRaw = bankBalanceInput.value == null ? '' : String(bankBalanceInput.value).trim();
+      const openingBalance = roundMoney(parseAmount(openingBalanceRaw));
+      const hasOpening = openingBalanceRaw !== '' && Number.isFinite(openingBalance);
+
+      if (!editing) {
+        // ADD: computeBalancesAfterAdd owns the "new bank vs existing bank" rule.
+        const bankExists = Object.prototype.hasOwnProperty.call(state.bankBalances, cheque.bankName);
+        const baseBalances = Object.assign({}, state.bankBalances);
+        if (bankExists && hasOpening) baseBalances[cheque.bankName] = openingBalance;
+        const available = bankExists
+          ? roundMoney(baseBalances[cheque.bankName] || 0)
+          : roundMoney(hasOpening ? openingBalance : 0);
+
+        if (amountNum > available) {
+          const proceed = window.confirm(
+            'Warning: cheque amount (NPR ' + formatAmount(amountNum) + ') exceeds the current balance (NPR ' + formatAmount(available) + ') for ' + cheque.bankName + '.\n\nDo you want to continue anyway?'
+          );
+          if (!proceed) return;
+        }
+
+        state.bankBalances = computeBalancesAfterAdd(baseBalances, cheque.bankName, hasOpening ? openingBalance : 0, amountNum);
+        state.cheques = state.cheques.concat([cheque]);
+        resetForm();
+        renderCheques();
+        persistThen('Cheque added.');
+        return;
+      }
+
+      // EDIT
+      const baseBalances = Object.assign({}, state.bankBalances);
+      const targetBankExists = Object.prototype.hasOwnProperty.call(baseBalances, cheque.bankName);
+      if (!targetBankExists) {
+        // Brand new bank: initialize from opening balance input.
+        baseBalances[cheque.bankName] = hasOpening ? openingBalance : 0;
+      } else if (cheque.bankName !== editing.bankName && hasOpening) {
+        // Editing to a different existing bank: allow the balance field to correct that bank.
+        baseBalances[cheque.bankName] = openingBalance;
+      } else if (cheque.bankName === editing.bankName && hasOpening) {
+        // Same-bank edit: the field shows the available balance (stored balance + original amount),
+        // so convert it back to a stored balance before restore+deduct.
+        baseBalances[cheque.bankName] = roundMoney(openingBalance - roundMoney(editing.amount));
+      }
+
+      const availableForNew = (editing.bankName === cheque.bankName)
+        ? roundMoney((baseBalances[editing.bankName] || 0) + roundMoney(editing.amount))
+        : roundMoney(baseBalances[cheque.bankName] || 0);
+
+      if (amountNum > availableForNew) {
+        const proceed = window.confirm(
+          'Warning: cheque amount (NPR ' + formatAmount(amountNum) + ') exceeds the available balance (NPR ' + formatAmount(availableForNew) + ') for ' + cheque.bankName + '.\n\nDo you want to continue anyway?'
+        );
+        if (!proceed) return;
+      }
+
+      // Keep the record's identity and print stamp; only the form fields change.
+      const updated = Object.assign({}, editing, cheque, { id: editing.id, printedAt: editing.printedAt });
+      state.bankBalances = computeBalancesAfterEdit(baseBalances, editing, updated);
+      state.cheques = state.cheques.map((c) => (c.id === editing.id ? updated : c));
       resetForm();
       renderCheques();
+      persistThen('Cheque updated.');
     });
 
     cancelEditBtn.addEventListener('click', function () {
@@ -1293,15 +1772,21 @@
     }
 
     // Shrink a single-line field so long text never spills into neighbouring fields.
+    // Returns { fits } so the caller can warn when even the minimum size is too wide.
     function fitSingleLine(el, text, fieldLayout) {
       el.classList.add('cheque-single-line');
       el.textContent = text;
       const widthPx = Number(fieldLayout.width) * PX_PER_IN;
       const startPx = Number(fieldLayout.fontSize) || 14;
-      if (!(widthPx > 0) || !measureCtxAvailable()) return;
-      const size = fitFontSize(text, { startPx, widthPx, maxLines: 1, measureAt: measurerAt });
-      el.style.fontSize = size + 'px';
-      if (size < startPx) el.style.paddingTop = baselineShiftPx(startPx, size) + 'px';
+      if (!(widthPx > 0) || !measureCtxAvailable()) return { fits: true, size: startPx };
+      const fitted = fitTextDetailed(text, { startPx, widthPx, maxLines: 1, measureAt: measurerAt });
+      el.style.fontSize = fitted.size + 'px';
+      if (fitted.size < startPx) el.style.paddingTop = baselineShiftPx(startPx, fitted.size) + 'px';
+      if (!fitted.fits) {
+        el.classList.add('is-overflow');
+        el.dataset.overflow = '1';
+      }
+      return fitted;
     }
 
     // One character per pre-printed date box, centred in the box.
@@ -1333,11 +1818,18 @@
       const startPx = Number(fieldLayout.fontSize) || 14;
       let size = startPx;
       let lines = [text];
+      let fits = true;
       if (widthPx > 0 && measureCtxAvailable()) {
-        size = fitFontSize(text, { startPx, widthPx, otherWidthPx: line2Px, maxLines: 2, indentPx, measureAt: measurerAt });
+        const fitted = fitTextDetailed(text, { startPx, widthPx, otherWidthPx: line2Px, maxLines: 2, indentPx, measureAt: measurerAt });
+        size = fitted.size;
+        fits = fitted.fits;
         lines = wrapTextLines(text, widthPx - indentPx, line2Px, measurerAt(size));
       }
       el.style.fontSize = size + 'px';
+      if (!fits) {
+        el.classList.add('is-overflow');
+        el.dataset.overflow = '1';
+      }
       // Baseline-to-baseline distance between the two "Rupees" lines.
       const gapPx = Number(fieldLayout.lineHeight) > 0 ? Number(fieldLayout.lineHeight) * PX_PER_IN : size * 1.2;
       lines.forEach((line, i) => {
@@ -1352,9 +1844,15 @@
         }
         el.appendChild(lineEl);
       });
+      return { fits, size };
     }
 
+    /**
+     * Builds one cheque page. Returns { page, warnings } where warnings describe text that
+     * could not be made to fit (so the user hears about it before the leaf is wasted).
+     */
     function buildChequePrintElement(cheque, layout, pageSize) {
+      const warnings = [];
       const page = document.createElement('div');
       page.className = 'cheque-page';
       page.style.width = pageSize.width + 'in';
@@ -1378,32 +1876,42 @@
       dateEl.className = 'cheque-field cheque-date';
       applyLayoutToElement(dateEl, layout.date);
       const dateText = applyDateFormat(formatChequeDate(cheque.date, cheque.dateMode), layout.date.format);
-      if (Number(layout.date.boxWidth) > 0) fillDateBoxes(dateEl, dateText, Number(layout.date.boxWidth));
-      else fitSingleLine(dateEl, dateText, layout.date);
+      if (Number(layout.date.boxWidth) > 0) {
+        if (dateText.length !== 8) {
+          warnings.push('The date prints ' + dateText.length + ' characters but the layout has 8 date boxes.');
+        }
+        fillDateBoxes(dateEl, dateText, Number(layout.date.boxWidth));
+      } else {
+        const dateFit = fitSingleLine(dateEl, dateText, layout.date);
+        if (!dateFit.fits) warnings.push('The date is too wide for its field even at the smallest font size.');
+      }
       chequeEl.appendChild(dateEl);
 
       const payeeEl = document.createElement('div');
       payeeEl.className = 'cheque-field cheque-payee';
       applyLayoutToElement(payeeEl, layout.payee);
       const stars = !!(layout.style && layout.style.stars);
-      fitSingleLine(payeeEl, stars ? withStars(cheque.payee) : cheque.payee, layout.payee);
+      const payeeFit = fitSingleLine(payeeEl, stars ? withStars(cheque.payee) : cheque.payee, layout.payee);
+      if (!payeeFit.fits) warnings.push('The payee name is too long to fit its field; it may overlap the amount.');
       chequeEl.appendChild(payeeEl);
 
       const wordsEl = document.createElement('div');
       wordsEl.className = 'cheque-field cheque-amount-words';
       applyLayoutToElement(wordsEl, layout.amountWords);
       const words = numberToWords(cheque.amount);
-      fillAmountWords(wordsEl, stars ? withStars(words) : words, layout.amountWords);
+      const wordsFit = fillAmountWords(wordsEl, stars ? withStars(words) : words, layout.amountWords);
+      if (!wordsFit.fits) warnings.push('The amount in words needs more than two lines at the smallest font size.');
       chequeEl.appendChild(wordsEl);
 
       const amountEl = document.createElement('div');
       amountEl.className = 'cheque-field cheque-amount';
       applyLayoutToElement(amountEl, layout.amount);
-      fitSingleLine(amountEl, formatChequeAmount(cheque.amount, stars), layout.amount);
+      const amountFit = fitSingleLine(amountEl, formatChequeAmount(cheque.amount, stars), layout.amount);
+      if (!amountFit.fits) warnings.push('The amount in figures is too wide for its field.');
       chequeEl.appendChild(amountEl);
 
       page.appendChild(chequeEl);
-      return page;
+      return { page, warnings };
     }
 
     let pendingPrintCleanup = null;
@@ -1431,32 +1939,33 @@
 
     /**
      * items: [{ cheque, layout, pageSize }]. Each cheque gets its own named @page so cheques
-     * from banks with different leaf sizes print correctly in one job.
+     * from banks with different leaf sizes print correctly in one job. Geometry comes from
+     * buildPrintPlan() so it can be tested outside the browser.
      */
     function printPages(items, options) {
       if (pendingPrintCleanup || document.body.classList.contains('printing-cheques')) cleanupAfterPrint();
 
       printableArea.innerHTML = '';
       const printer = (options && options.printer) || state.printer;
-      const sizes = {};
-      const pageRules = [];
-      let firstSheet = null;
-      items.forEach(({ cheque, layout, pageSize }) => {
-        const sheet = getPrintSheet(printer, pageSize);
-        if (!firstSheet) firstSheet = sheet;
-        const key = sheet.css;
-        if (!sizes[key]) {
-          sizes[key] = 'cheque-size-' + pageRules.length;
-          pageRules.push('@page ' + sizes[key] + ' { size: ' + sheet.css + '; margin: 0; }');
-        }
-        const pageEl = buildChequePrintElement(cheque, layout, pageSize);
-        pageEl.style.width = sheet.width + 'in';
-        pageEl.style.height = sheet.height + 'in';
+      const plan = buildPrintPlan(items, printer);
+      if (plan.pages.length === 0) {
+        setStatus('Nothing to print.', 'error');
+        return null;
+      }
+
+      const warnings = [];
+      plan.pages.forEach((pagePlan) => {
+        pagePlan.layoutCheck.warnings.forEach((w) => warnings.push(w));
+        const built = buildChequePrintElement(pagePlan.cheque, pagePlan.layout, pagePlan.pageSize);
+        built.warnings.forEach((w) => warnings.push(w));
+        const pageEl = built.page;
+        pageEl.style.width = pagePlan.sheet.width + 'in';
+        pageEl.style.height = pagePlan.sheet.height + 'in';
         const chequeEl = pageEl.querySelector('.cheque');
         chequeEl.style.position = 'absolute';
-        chequeEl.style.left = sheet.left + 'in';
-        chequeEl.style.top = sheet.top + 'in';
-        pageEl.style.setProperty('page', sizes[key]);
+        chequeEl.style.left = pagePlan.chequeRect.left + 'in';
+        chequeEl.style.top = pagePlan.chequeRect.top + 'in';
+        pageEl.style.setProperty('page', pagePlan.pageName);
         printableArea.appendChild(pageEl);
       });
 
@@ -1478,8 +1987,8 @@
       // The unnamed @page uses the first sheet's size (fallback for browsers without named pages).
       const pageStyle = document.createElement('style');
       pageStyle.id = 'cheque-print-page-style';
-      pageStyle.textContent = '@media print { @page { size: ' + firstSheet.css + '; margin: 0; } ' +
-        pageRules.join(' ') + ' body { margin: 0 !important; padding: 0 !important; } }';
+      pageStyle.textContent = '@media print { @page { size: ' + plan.fallbackCss + '; margin: 0; } ' +
+        plan.pageRules.join(' ') + ' body { margin: 0 !important; padding: 0 !important; } }';
       document.head.appendChild(pageStyle);
 
       pendingPrintCleanup = function () {
@@ -1506,29 +2015,70 @@
           }, 60000);
         });
       });
+
+      return { plan, warnings: uniqueStrings(warnings) };
     }
 
-    function printCheques(indices) {
-      const items = indices
-        .map((i) => state.cheques[Number(i)])
-        .filter(Boolean)
-        .map((cheque) => ({
-          cheque,
-          layout: getLayout(state.layouts, cheque.bankName),
-          pageSize: getPageSize(state.layouts, cheque.bankName),
-        }));
+    // Notes the print so the same leaf is not printed twice without a warning.
+    function markPrinted(ids) {
+      if (!ids || ids.length === 0) return;
+      const stamp = new Date().toISOString();
+      state.cheques = state.cheques.map((c) => (ids.indexOf(c.id) !== -1 ? Object.assign({}, c, { printedAt: stamp }) : c));
+      renderCheques();
+      persist();
+    }
 
-      if (items.length === 0) {
+    function printCheques(ids) {
+      const cheques = (ids || []).map((id) => chequeById(id)).filter(Boolean);
+      if (cheques.length === 0) {
         setStatus('No valid cheques to print.', 'error');
         return;
       }
-      printPages(items);
+
+      // Never silently print an AD date for a record that says BS.
+      const unconvertible = cheques
+        .map((cheque) => ({ cheque, date: resolveChequeDate(cheque.date, cheque.dateMode) }))
+        .filter((row) => !row.date.ok);
+      if (unconvertible.length > 0) {
+        setStatus('Cannot print: ' + unconvertible[0].date.reason +
+          ' Set the date mode to AD, or choose a date inside 2000-2199 BS.', 'error');
+        return;
+      }
+
+      const alreadyPrinted = cheques.filter((c) => c.printedAt);
+      if (alreadyPrinted.length > 0) {
+        const preview = alreadyPrinted.slice(0, 3)
+          .map((c) => '#' + rowNumberFor(c.id) + ' (' + formatPrintedAt(c.printedAt) + ')')
+          .join(', ');
+        const proceed = window.confirm(
+          alreadyPrinted.length + ' of the selected cheque(s) are already marked as printed: ' + preview +
+          (alreadyPrinted.length > 3 ? ', …' : '') + '.\n\nPrint them again?'
+        );
+        if (!proceed) return;
+      }
+
+      const items = cheques.map((cheque) => ({
+        cheque,
+        layout: getLayout(state.layouts, cheque.bankName),
+        pageSize: getPageSize(state.layouts, cheque.bankName),
+      }));
+
+      const result = printPages(items);
+      if (!result) return;
+
+      if (result.warnings.length === 0) {
+        setStatus('Sending ' + cheques.length + ' cheque(s) to the printer.', 'info');
+      } else {
+        setStatus('Check before printing: ' + result.warnings.slice(0, 3).join(' ') +
+          (result.warnings.length > 3 ? ' (+' + (result.warnings.length - 3) + ' more)' : ''), 'warn');
+      }
+      markPrinted(cheques.map((c) => c.id));
     }
 
     document.getElementById('printSelectedBtn').addEventListener('click', function () {
       const selected = Array.from(document.querySelectorAll('.cheque-select:checked'))
-        .map((cb) => Number(cb.dataset.index))
-        .filter((n) => Number.isInteger(n) && n >= 0 && n < state.cheques.length);
+        .map((cb) => cb.dataset.id)
+        .filter((id) => state.cheques.some((c) => c.id === id));
 
       if (selected.length === 0) {
         setStatus('Select at least one cheque to print.', 'error');
@@ -1537,26 +2087,23 @@
       printCheques(selected);
     });
 
-    // ---------------------------
-    // Export
-    // ---------------------------
-
-    function getExportRows() {
-      return state.cheques.map((cheque, index) => ({
-        '#': index + 1,
-        Bank: cheque.bankName,
-        Payee: cheque.payee,
-        'Amount (NPR)': formatAmount(cheque.amount),
-        'Amount in Words': numberToWords(cheque.amount),
-        'Date Mode': cheque.dateMode || 'AD',
-        'Date (AD ISO)': cheque.date,
-        'Date (Display)': formatChequeDate(cheque.date, cheque.dateMode),
-        Type: cheque.chequeType,
-        IFSC: cheque.ifsc,
-        'Account No': cheque.accountNo,
-        'Cheque No': cheque.chequeNo,
-      }));
+    if (selectAll) {
+      selectAll.addEventListener('change', function () {
+        Array.from(tbody.querySelectorAll('.cheque-select')).forEach((cb) => { cb.checked = selectAll.checked; });
+      });
     }
+
+    if (filterInput) {
+      filterInput.addEventListener('input', renderCheques);
+    }
+
+    if (sortSelect) {
+      sortSelect.addEventListener('change', renderCheques);
+    }
+
+    // ---------------------------
+    // Export (records only)
+    // ---------------------------
 
     document.getElementById('exportPdfBtn').addEventListener('click', function () {
       if (state.cheques.length === 0) {
@@ -1564,7 +2111,7 @@
         return;
       }
       if (!window.jspdf || !window.jspdf.jsPDF) {
-        setStatus('PDF export library failed to load. Check your internet connection and reload.', 'error');
+        setStatus('PDF export library did not load. Reload the page and try again.', 'error');
         return;
       }
       const { jsPDF } = window.jspdf;
@@ -1572,24 +2119,25 @@
       doc.setFontSize(16);
       doc.text('Cheque Records', 14, 14);
 
-      const tableData = state.cheques.map((cheque, index) => [
-        index + 1,
-        cheque.bankName,
-        cheque.payee,
-        'NPR ' + formatAmount(cheque.amount),
-        formatChequeDate(cheque.date, cheque.dateMode) + ' (' + (cheque.dateMode || 'AD') + ')',
-        cheque.chequeType,
-        cheque.chequeNo || '-',
-      ]);
+      const tableData = buildExportRows(state.cheques).map((row) => ([
+        row['#'],
+        stripControl(row.Bank),
+        stripControl(row.Payee),
+        'NPR ' + row['Amount (NPR)'],
+        row['Date (Display)'] + ' (' + row['Date Mode'] + ')',
+        stripControl(row.Type),
+        row['Cheque No'] || '-',
+        row.Printed || '-',
+      ]));
 
       if (typeof doc.autoTable !== 'function') {
-        setStatus('PDF table plugin failed to load. Check your internet connection and reload.', 'error');
+        setStatus('PDF table plugin did not load. Reload the page and try again.', 'error');
         return;
       }
 
       doc.autoTable({
         startY: 22,
-        head: [['#', 'Bank', 'Payee', 'Amount', 'Date', 'Type', 'Cheque No']],
+        head: [['#', 'Bank', 'Payee', 'Amount', 'Date', 'Type', 'Cheque No', 'Printed']],
         body: tableData,
         theme: 'grid',
         styles: { fontSize: 9, cellPadding: 2, overflow: 'linebreak' },
@@ -1597,7 +2145,7 @@
       });
 
       doc.save('cheque_records.pdf');
-      setStatus('PDF exported.', 'success');
+      setStatus('PDF exported (records only — use Download Backup for a restorable copy).', 'success');
     });
 
     document.getElementById('exportExcelBtn').addEventListener('click', function () {
@@ -1606,10 +2154,10 @@
         return;
       }
       if (typeof XLSX === 'undefined') {
-        setStatus('Excel export library failed to load. Check your internet connection and reload.', 'error');
+        setStatus('Excel export library did not load. Reload the page and try again.', 'error');
         return;
       }
-      const rows = getExportRows().map((row) => {
+      const rows = buildExportRows(state.cheques).map((row) => {
         const safe = {};
         Object.keys(row).forEach((k) => { safe[k] = sanitizeForCell(row[k]); });
         return safe;
@@ -1618,8 +2166,66 @@
       const wb = XLSX.utils.book_new();
       XLSX.utils.book_append_sheet(wb, ws, 'Cheques');
       XLSX.writeFile(wb, 'cheque_records.xlsx');
-      setStatus('Excel exported.', 'success');
+      setStatus('Excel exported (records only — use Download Backup for a restorable copy).', 'success');
     });
+
+    // ---------------------------
+    // Full backup / restore
+    // ---------------------------
+
+    const backupBtn = document.getElementById('backupBtn');
+    if (backupBtn) {
+      backupBtn.addEventListener('click', function () {
+        const json = createBackup(state);
+        const blob = new Blob([json], { type: 'application/json' });
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = 'cheque-backup-' + nowIsoDate() + '.json';
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+        setStatus('Backup downloaded: records, balances, layout profiles and printer settings.', 'success');
+      });
+    }
+
+    const restoreBtn = document.getElementById('restoreBtn');
+    const restoreFile = document.getElementById('restoreFile');
+    if (restoreBtn && restoreFile) {
+      restoreBtn.addEventListener('click', function () { restoreFile.click(); });
+      restoreFile.addEventListener('change', function () {
+        const file = restoreFile.files && restoreFile.files[0];
+        if (!file) return;
+        const reader = new FileReader();
+        reader.onload = function () {
+          restoreFile.value = '';
+          const imported = importBackup(String(reader.result == null ? '' : reader.result));
+          if (!imported.ok) {
+            setStatus('Restore failed: ' + imported.errors.join(' '), 'error');
+            return;
+          }
+          const ok = window.confirm(
+            'Restore ' + imported.state.cheques.length + ' cheque(s), ' +
+            Object.keys(imported.state.layouts).length + ' layout profile(s) and the printer settings from this file?\n\n' +
+            'This replaces everything currently stored in this browser.'
+          );
+          if (!ok) return;
+          state = imported.state;
+          editId = null;
+          resetForm();
+          renderCheques();
+          fillPrinterForm();
+          fillLayoutForm(layoutBankSelect && layoutBankSelect.value ? layoutBankSelect.value : '__default__');
+          persistThen('Backup restored.');
+        };
+        reader.onerror = function () {
+          restoreFile.value = '';
+          setStatus('Restore failed: the file could not be read.', 'error');
+        };
+        reader.readAsText(file);
+      });
+    }
 
     // ---------------------------
     // Sample data / clear / layout
@@ -1628,34 +2234,35 @@
     const loadSampleBtn = document.getElementById('loadSampleBtn');
     if (loadSampleBtn) {
       loadSampleBtn.addEventListener('click', function () {
-        const ok = window.confirm('Load sample cheque data? This will replace your current cheque records in this browser.');
+        const ok = window.confirm(
+          'Load sample cheque data?\n\nThis replaces the current cheque records and bank balances. ' +
+          'Your saved print layout profiles and printer settings are kept.'
+        );
         if (!ok) return;
-        state = Object.assign(sampleState(), { printer: state.printer });
-        window.__chequeAppState = state;
-        editIndex = null;
-        persist();
+        state = Object.assign(emptyState(), sampleState(), { layouts: state.layouts || {}, printer: state.printer });
+        editId = null;
         resetForm();
         renderCheques();
-        setStatus('Sample data loaded.', 'success');
+        persistThen('Sample data loaded (layout profiles kept).');
       });
     }
 
     const clearDataBtn = document.getElementById('clearDataBtn');
     if (clearDataBtn) {
       clearDataBtn.addEventListener('click', function () {
-        const ok = window.confirm('Clear all cheque records and bank balances from this browser? This cannot be undone.');
+        const ok = window.confirm(
+          'Clear all cheque records and bank balances from this browser? This cannot be undone.\n\n' +
+          'Layout profiles are kept. Download a backup first if you may need these records.'
+        );
         if (!ok) return;
         state = { cheques: [], bankBalances: {}, layouts: state.layouts || {}, printer: state.printer };
-        window.__chequeAppState = state;
-        editIndex = null;
+        editId = null;
         clearState();
-        persist();
         resetForm();
         renderCheques();
-        setStatus('All cheque data cleared.', 'success');
+        persistThen('All cheque records and balances cleared. Layout profiles kept.');
       });
     }
-
     // Layout settings (per bank / default)
     const layoutBankSelect = document.getElementById('layoutBank');
     const layoutFields = ['date', 'payee', 'amountWords', 'amount', 'acPayee'];
@@ -1796,9 +2403,8 @@
       if (!printerInputs[k]) return;
       printerInputs[k].addEventListener('change', function () {
         state.printer = readPrinterForm();
-        saveState(state);
         fillPrinterForm();
-        setStatus('Printer paper setting saved.', 'success');
+        persistThen('Printer paper setting saved.');
       });
     });
     fillPrinterForm();
@@ -1807,10 +2413,20 @@
     if (saveLayoutBtn) {
       saveLayoutBtn.addEventListener('click', function () {
         const profile = (layoutBankSelect && layoutBankSelect.value) || '__default__';
+        const label = profile === '__default__' ? 'the default profile' : profile;
+        const layout = readLayoutForm();
+        const check = validateLayout(layout, readPrinterForm());
+        if (!check.ok) {
+          const proceed = window.confirm(
+            'This layout has ' + check.warnings.length + ' problem(s):\n\n• ' + check.warnings.slice(0, 6).join('\n• ') +
+            (check.warnings.length > 6 ? '\n…' : '') + '\n\nSave it anyway?'
+          );
+          if (!proceed) return;
+        }
         state.layouts = state.layouts || {};
-        state.layouts[profile] = readLayoutForm();
-        persist();
-        setStatus('Layout saved for ' + (profile === '__default__' ? 'default profile' : profile) + '.', 'success');
+        state.layouts[profile] = layout;
+        if (!persist()) return;
+        setStatus('Layout saved for ' + label + '.', check.ok ? 'success' : 'warn');
       });
     }
 
@@ -1820,17 +2436,30 @@
         // Uses the values currently in the form (saved or not) so calibration is quick.
         const profile = (layoutBankSelect && layoutBankSelect.value) || '__default__';
         const formLayouts = { [profile]: readLayoutForm() };
-        const today = new Date();
-        const todayIso = today.getFullYear() + '-' + String(today.getMonth() + 1).padStart(2, '0') + '-' + String(today.getDate()).padStart(2, '0');
+        const printerNow = readPrinterForm();
+        const todayIso = nowIsoDate();
+        const requestedMode = getSelectedDateMode();
+        const sampleDate = resolveChequeDate(todayIso, requestedMode);
         const sample = normalizeCheque({
           bankName: profile === '__default__' ? 'Sample Bank' : profile,
           payee: 'Sample Payee Name Private Limited',
           amount: '1234567.89',
           date: todayIso,
-          dateMode: getSelectedDateMode(),
+          dateMode: sampleDate.ok ? requestedMode : 'AD',
           chequeType: 'A/c Payee',
         });
-        printPages([{ cheque: sample, layout: getLayout(formLayouts, profile), pageSize: getPageSize(formLayouts, profile) }], { test: true, printer: readPrinterForm() });
+        const result = printPages([{
+          cheque: sample,
+          layout: getLayout(formLayouts, profile),
+          pageSize: getPageSize(formLayouts, profile),
+        }], { test: true, printer: printerNow });
+        if (!result) return;
+        if (result.warnings.length > 0) {
+          setStatus('Test print sent with ' + result.warnings.length + ' warning(s): ' +
+            result.warnings.slice(0, 2).join(' '), 'warn');
+        } else {
+          setStatus('Test print sent. Hold it against a real leaf, then click Save Layout Profile.', 'info');
+        }
       });
     }
 
@@ -1838,12 +2467,12 @@
     if (resetLayoutBtn) {
       resetLayoutBtn.addEventListener('click', function () {
         const profile = (layoutBankSelect && layoutBankSelect.value) || '__default__';
-        if (state.layouts && state.layouts[profile]) {
-          delete state.layouts[profile];
-          persist();
-        }
-        fillLayoutForm('__default__');
-        setStatus('Layout reset to defaults for ' + (profile === '__default__' ? 'default profile' : profile) + '.', 'success');
+        const label = profile === '__default__' ? 'the default profile' : profile;
+        if (!window.confirm('Reset the saved layout for ' + label + ' to the built-in default?')) return;
+        if (state.layouts && state.layouts[profile]) delete state.layouts[profile];
+        fillLayoutForm(profile);
+        if (!persist()) return;
+        setStatus('Layout reset to the built-in default for ' + label + '.', 'success');
       });
     }
 
@@ -1855,8 +2484,16 @@
     renderCheques();
     fillLayoutForm('__default__');
 
-    // Expose for debugging in browser console (non-breaking).
-    window.__chequeAppState = state;
+    // Tell the user up front when storage is blocked or previously unreadable.
+    if (loaded.status && !loaded.status.ok) {
+      setStatus(loaded.status.message, 'error');
+    }
+
+    // Console access to state only when explicitly asked for (?debug=1), so payee and
+    // account data is not exposed to every script running on the page.
+    try {
+      if (/[?&]debug=1\b/.test(window.location.search || '')) window.__chequeAppState = state;
+    } catch (e) { /* ignore */ }
   }
 
   if (typeof document !== 'undefined') {
@@ -1870,40 +2507,66 @@
   return {
     roundMoney,
     formatAmount,
+    parseAmount,
     isValidAmount,
+    isValidDateIso,
+    nowIsoDate,
+    generateId,
     numberToWords,
     MAX_AMOUNT,
+    MAX_PAYEE_LEN,
     formatIndianNumber,
     formatChequeAmount,
     applyDateFormat,
     DATE_FORMATS,
     wrapTextLines,
     fitFontSize,
+    fitTextDetailed,
     normalizeCheque,
     validateCheque,
+    findDuplicateCheque,
+    normalizeChequeNo,
+    compareCheques,
     computeBalancesAfterAdd,
     computeBalancesAfterEdit,
     computeBalancesAfterDelete,
     formatDateDisplay,
     formatChequeDate,
+    resolveChequeDate,
+    formatPrintedAt,
     adIsoToBs,
     bsToAdIso,
     formatBsDate,
     getBsCalendar,
     BS_MONTHS,
-    escapeHtml,
+    stripControl,
     sanitizeForCell,
+    uniqueStrings,
     getLayout,
     getPageSize,
     getPrintSheet,
+    validateLayout,
+    buildPrintPlan,
     normalizePrinter,
     DEFAULT_PRINTER,
     DEFAULT_LAYOUT,
     BANK_PRESETS,
+    LAYOUT_FIELDS,
     findBankPreset,
     topFromBaseline,
     withStars,
     mmToLayoutInches,
+    emptyState,
+    coerceState,
+    parseStoredState,
+    loadState,
+    saveState,
+    clearState,
+    serializeState,
+    createBackup,
+    importBackup,
+    buildExportRows,
+    BACKUP_VERSION,
     STORAGE_KEY,
   };
 });

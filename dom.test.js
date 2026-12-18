@@ -1,0 +1,540 @@
+/**
+ * DOM tests for the browser wiring: form submit, balances, duplicate guard, sample data,
+ * layout reset, printing (including the printed stamp) and storage failures.
+ *
+ * jsdom loads index.html with the vendor scripts left alone (they are not fetched), then
+ * bs-calendar.js and app.js are evaluated so init() runs exactly as in a browser.
+ */
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const { JSDOM } = require('jsdom');
+
+const ROOT = __dirname;
+const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
+const calendarSource = fs.readFileSync(path.join(ROOT, 'bs-calendar.js'), 'utf8');
+const appSource = fs.readFileSync(path.join(ROOT, 'app.js'), 'utf8');
+const STORAGE_KEY = 'cheque-printing-software:v1';
+
+function fakeStorage(initial) {
+  const map = new Map(Object.entries(initial || {}));
+  const store = {
+    getItem: (key) => (map.has(key) ? map.get(key) : null),
+    setItem: (key, value) => { map.set(key, String(value)); },
+    removeItem: (key) => { map.delete(key); },
+    key: (index) => Array.from(map.keys())[index] ?? null,
+    _map: map,
+  };
+  Object.defineProperty(store, 'length', { get: () => map.size });
+  return store;
+}
+
+function storageWithCheques(cheques, extra) {
+  return fakeStorage(Object.assign({
+    [STORAGE_KEY]: JSON.stringify(Object.assign({ cheques }, extra || {})),
+  }));
+}
+
+/**
+ * Boots the app in a fresh window. `confirm` answers are queued so tests can assert on what
+ * the user was asked; `print` is stubbed because jsdom cannot open a print dialog.
+ */
+function boot(options) {
+  const opts = options || {};
+  const dom = new JSDOM(html, {
+    url: 'https://cheque.test/',
+    runScripts: 'outside-only',
+    pretendToBeVisual: true,
+  });
+  const { window } = dom;
+  const confirmations = [];
+  const answers = opts.confirmAnswers ? opts.confirmAnswers.slice() : [];
+
+  window.__printCalls = 0;
+  window.confirm = (message) => {
+    confirmations.push(String(message));
+    return answers.length ? answers.shift() : true;
+  };
+  window.print = () => { window.__printCalls += 1; };
+  window.URL.createObjectURL = () => 'blob:stub';
+  window.URL.revokeObjectURL = () => {};
+
+  if (opts.storage) {
+    Object.defineProperty(window, 'localStorage', { value: opts.storage, configurable: true });
+  }
+
+  window.eval(calendarSource);
+  window.eval(appSource);
+  // Evaluation after construction leaves readyState at "complete", but be explicit for jsdom versions
+  // that still report "loading" so init() always runs.
+  if (window.document.readyState === 'loading') {
+    window.document.dispatchEvent(new window.Event('DOMContentLoaded'));
+  }
+
+  openWindows.push(dom);
+  return { dom, window, doc: window.document, confirmations, app: window.ChequeApp };
+}
+
+function wait(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+// jsdom keeps the 60s "did afterprint fire?" fallback timer alive; close every window so the
+// test process can exit promptly.
+const openWindows = [];
+test.after(() => {
+  openWindows.forEach((dom) => {
+    try { dom.window.close(); } catch (e) { /* already closed */ }
+  });
+  openWindows.length = 0;
+});
+
+function finishPrint(window) {
+  // Stand in for the browser's afterprint event so print cleanup (and its timer) runs.
+  window.dispatchEvent(new window.Event('afterprint'));
+}
+
+function setValue(window, id, value) {
+  const el = window.document.getElementById(id);
+  assert.ok(el, 'missing element #' + id);
+  el.value = value;
+  el.dispatchEvent(new window.Event('input', { bubbles: true }));
+  el.dispatchEvent(new window.Event('change', { bubbles: true }));
+  return el;
+}
+
+function fillCheque(window, fields) {
+  const data = Object.assign({
+    bankNameInput: 'Nabil Bank',
+    payee: 'Ram Bahadur',
+    amount: '1234.50',
+    date: '2026-12-14',
+    chequeNo: '',
+    ifsc: '',
+    accountNo: '',
+  }, fields || {});
+
+  Object.keys(data).forEach((id) => {
+    const el = window.document.getElementById(id);
+    if (el) {
+      el.value = data[id];
+      el.dispatchEvent(new window.Event('input', { bubbles: true }));
+    }
+  });
+  window.document.getElementById('chequeType').value = 'Bearer';
+}
+
+function submit(window) {
+  const form = window.document.getElementById('chequeForm');
+  form.dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
+}
+
+function rows(window) {
+  return Array.from(window.document.querySelectorAll('#chequeTableBody tr'));
+}
+
+function rowText(window) {
+  return rows(window).map((tr) => tr.textContent).join('\n');
+}
+
+function stored(window) {
+  const raw = window.localStorage.getItem(STORAGE_KEY);
+  return raw ? JSON.parse(raw) : null;
+}
+
+// ---------------------------------------------------------------------------
+// Start-up and adding records (items 2, 10, 16, 18)
+// ---------------------------------------------------------------------------
+
+test('app boots, renders an empty table and starts AD-dated', () => {
+  const { window } = boot({ storage: fakeStorage() });
+  assert.equal(window.document.getElementById('formTitle').textContent, 'Create Cheque');
+  assert.match(rowText(window), /No cheques yet/);
+  assert.equal(window.document.getElementById('dateModeAD').checked, true);
+  // Select-all reflects an empty table.
+  assert.equal(window.document.getElementById('selectAllCheques').checked, false);
+});
+
+test('adding a cheque persists it, deducts the balance and accepts a pasted amount', () => {
+  const storage = fakeStorage();
+  const { window, doc } = boot({ storage });
+
+  // Opening balance for a new bank.
+  fillCheque(window, { amount: '1,234.50' });
+  setValue(window, 'bankBalance', '5000');
+  submit(window);
+
+  assert.match(rowText(window), /Ram Bahadur/);
+  assert.match(rowText(window), /NPR 1234\.50/);
+
+  const state = stored(window);
+  assert.equal(state.cheques.length, 1);
+  assert.equal(state.cheques[0].amount, '1234.50');
+  assert.match(state.cheques[0].id, /^[A-Za-z0-9-]{6,40}$/);
+  assert.equal(state.bankBalances['Nabil Bank'], 3765.5);
+  assert.match(doc.getElementById('statusMessage').textContent, /Cheque added/);
+  assert.match(doc.getElementById('statusMessage').className, /status-success/);
+});
+
+test('records are addressed by stable id, so editing and deleting after filtering is safe', () => {
+  const storage = storageWithCheques([
+    { id: 'id-first-001', bankName: 'Nabil Bank', payee: 'First Payee', amount: '100.00', date: '2026-12-14', chequeType: 'Bearer' },
+    { id: 'id-second-02', bankName: 'Sanima Bank', payee: 'Second Payee', amount: '200.00', date: '2026-12-15', chequeType: 'Bearer' },
+  ], { bankBalances: { 'Nabil Bank': 900, 'Sanima Bank': 800 } });
+  const { window, doc } = boot({ storage });
+
+  // Filter to the second row only, then delete it: the first record must be untouched.
+  setValue(window, 'chequeFilter', 'Second');
+  const visibleRows = rows(window);
+  assert.equal(visibleRows.length, 1);
+
+  const deleteButton = Array.from(visibleRows[0].querySelectorAll('button')).find((b) => b.textContent === 'Delete');
+  deleteButton.click();
+
+  const state = stored(window);
+  assert.equal(state.cheques.length, 1);
+  assert.equal(state.cheques[0].id, 'id-first-001');
+  assert.equal(state.bankBalances['Sanima Bank'], 1000, 'deleted cheque restores its bank balance');
+  assert.equal(doc.getElementById('chequeFilter').value, 'Second');
+  assert.match(doc.getElementById('statusMessage').textContent, /deleted/i);
+});
+
+test('the filter narrows rows, keeps original numbering and reports no matches', () => {
+  const storage = storageWithCheques([
+    { id: 'id-first-001', bankName: 'Nabil Bank', payee: 'Alpha', amount: '100.00', date: '2026-12-14', chequeType: 'Bearer' },
+    { id: 'id-second-02', bankName: 'Sanima Bank', payee: 'Beta', amount: '200.00', date: '2026-12-15', chequeType: 'Bearer' },
+  ]);
+  const { window } = boot({ storage });
+
+  setValue(window, 'chequeFilter', 'sanima');
+  assert.equal(rows(window).length, 1);
+  assert.match(rowText(window), /Beta/);
+  // Row number still reflects the position in the full list, not the filtered position.
+  assert.equal(rows(window)[0].children[1].textContent, '2');
+
+  setValue(window, 'chequeFilter', 'nothing-matches');
+  assert.equal(rows(window).length, 1);
+  assert.match(rowText(window), /No cheques match/);
+
+  setValue(window, 'chequeFilter', '');
+  assert.equal(rows(window).length, 2);
+});
+
+test('select-all ticks every visible cheque and feeds Print Selected', async () => {
+  const storage = storageWithCheques([
+    { id: 'id-first-001', bankName: 'Nabil Bank', payee: 'Alpha', amount: '100.00', date: '2026-12-14', chequeType: 'Bearer' },
+    { id: 'id-second-02', bankName: 'Sanima Bank', payee: 'Beta', amount: '200.00', date: '2026-12-15', chequeType: 'Bearer' },
+  ]);
+  const { window, doc } = boot({ storage });
+
+  const selectAll = doc.getElementById('selectAllCheques');
+  selectAll.checked = true;
+  selectAll.dispatchEvent(new window.Event('change'));
+  const boxes = Array.from(doc.querySelectorAll('.cheque-select'));
+  assert.equal(boxes.length, 2);
+  assert.ok(boxes.every((b) => b.checked));
+
+  doc.getElementById('printSelectedBtn').click();
+  await wait(80);
+  assert.equal(window.__printCalls, 1);
+  assert.equal(doc.querySelectorAll('.cheque-page').length, 2);
+  finishPrint(window);
+  assert.equal(doc.querySelectorAll('.cheque-page').length, 0, 'print area cleaned up');
+});
+
+// ---------------------------------------------------------------------------
+// Duplicate cheque numbers + printed stamp (item 7)
+// ---------------------------------------------------------------------------
+
+test('recording the same cheque number twice asks first', () => {
+  const storage = storageWithCheques([
+    { id: 'id-first-001', bankName: 'Nabil Bank', payee: 'Alpha', amount: '100.00', date: '2026-12-14', chequeType: 'Bearer', chequeNo: '000123' },
+  ], { bankBalances: { 'Nabil Bank': 1000 } });
+  const { window, confirmations } = boot({ storage });
+
+  fillCheque(window, { chequeNo: '000123', amount: '50' });
+  submit(window);
+
+  assert.equal(confirmations.length, 1);
+  assert.match(confirmations[0], /already recorded/);
+  assert.match(confirmations[0], /Nabil Bank/);
+  // The user confirmed, so it is stored.
+  assert.equal(stored(window).cheques.length, 2);
+});
+
+test('declining the duplicate prompt leaves the record out entirely', () => {
+  const storage = storageWithCheques([
+    { id: 'id-first-001', bankName: 'Nabil Bank', payee: 'Alpha', amount: '100.00', date: '2026-12-14', chequeType: 'Bearer', chequeNo: '000123' },
+  ], { bankBalances: { 'Nabil Bank': 1000 } });
+  // First answer is for the duplicate prompt; decline it.
+  const { window } = boot({ storage, confirmAnswers: [false] });
+
+  fillCheque(window, { chequeNo: '000123', amount: '50' });
+  submit(window);
+
+  assert.equal(stored(window).cheques.length, 1);
+  assert.equal(stored(window).bankBalances['Nabil Bank'], 1000);
+});
+
+test('printing marks the cheque, stamps the table and injects the @page rule', async () => {
+  const storage = storageWithCheques([
+    { id: 'id-first-001', bankName: 'Nabil Bank', payee: 'Alpha', amount: '100.00', date: '2026-12-14', chequeType: 'Bearer' },
+  ]);
+  const { window, doc } = boot({ storage });
+
+  const printButton = Array.from(rows(window)[0].querySelectorAll('button')).find((b) => b.textContent === 'Print');
+  printButton.click();
+  await wait(80);
+
+  assert.equal(window.__printCalls, 1);
+  const state = stored(window);
+  assert.ok(state.cheques[0].printedAt, 'printedAt is stored');
+  assert.match(rowText(window), /\d{2}-\d{2}-\d{4} \d{2}:\d{2}/);
+
+  const pageStyle = doc.getElementById('cheque-print-page-style');
+  assert.ok(pageStyle, '@page rule injected for printing');
+  assert.match(pageStyle.textContent, /@page cheque-size-0 \{ size: A4 portrait; margin: 0; \}/);
+  assert.equal(doc.querySelectorAll('.cheque-page').length, 1);
+
+  finishPrint(window);
+  assert.equal(doc.getElementById('cheque-print-page-style'), null, 'print styles removed afterwards');
+  assert.equal(doc.body.classList.contains('printing-cheques'), false);
+});
+
+test('printing an already-printed cheque asks before printing again', async () => {
+  const storage = storageWithCheques([
+    { id: 'id-first-001', bankName: 'Nabil Bank', payee: 'Alpha', amount: '100.00', date: '2026-12-14', chequeType: 'Bearer', printedAt: '2026-12-14T09:31:00' },
+  ]);
+  const { window, confirmations } = boot({ storage, confirmAnswers: [false] });
+
+  const printButton = Array.from(rows(window)[0].querySelectorAll('button')).find((b) => b.textContent === 'Print');
+  printButton.click();
+  await wait(60);
+
+  assert.match(confirmations[0], /already marked as printed/);
+  assert.equal(window.__printCalls, 0, 'declining must not open the print dialog');
+});
+
+test('a BS-dated record that cannot be converted is not printed as AD', async () => {
+  const storage = storageWithCheques([
+    { id: 'id-first-001', bankName: 'Nabil Bank', payee: 'Alpha', amount: '100.00', date: '1800-01-01', dateMode: 'BS', chequeType: 'Bearer' },
+  ]);
+  const { window, doc } = boot({ storage });
+
+  const printButton = Array.from(rows(window)[0].querySelectorAll('button')).find((b) => b.textContent === 'Print');
+  printButton.click();
+  await wait(60);
+
+  assert.equal(window.__printCalls, 0);
+  assert.match(doc.getElementById('statusMessage').textContent, /Cannot print/);
+  assert.match(doc.getElementById('statusMessage').className, /status-error/);
+});
+
+// ---------------------------------------------------------------------------
+// Storage failures and corrupted data (items 2, 3)
+// ---------------------------------------------------------------------------
+
+test('a failed save is reported instead of a false success', () => {
+  const storage = fakeStorage();
+  storage.setItem = () => { throw new Error('QuotaExceededError'); };
+  const { window, doc } = boot({ storage });
+
+  fillCheque(window, {});
+  setValue(window, 'bankBalance', '5000');
+  submit(window);
+
+  const status = doc.getElementById('statusMessage');
+  assert.match(status.textContent, /Not saved/);
+  assert.match(status.textContent, /backup/i);
+  assert.match(status.className, /status-error/);
+  // The record is still usable in this session.
+  assert.match(rowText(window), /Ram Bahadur/);
+});
+
+test('corrupted storage is reported at start-up and kept for recovery', () => {
+  const storage = fakeStorage({ [STORAGE_KEY]: '{"cheques": [oops' });
+  const { window, doc } = boot({ storage });
+
+  const status = doc.getElementById('statusMessage');
+  assert.match(status.textContent, /could not be read/);
+  assert.match(status.className, /status-error/);
+  assert.equal(storage.getItem(STORAGE_KEY), '{"cheques": [oops', 'raw data left in place');
+  const backupKey = Array.from(storage._map.keys()).find((k) => k.includes(':corrupt:'));
+  assert.ok(backupKey, 'a timestamped copy was written');
+  assert.equal(storage.getItem(backupKey), '{"cheques": [oops');
+});
+
+// ---------------------------------------------------------------------------
+// Destructive actions preserve calibrations (item 1) and reset correctly (item 8)
+// ---------------------------------------------------------------------------
+
+test('Load Sample Data keeps the saved layout profiles and printer settings', () => {
+  const storage = storageWithCheques([
+    { id: 'id-first-001', bankName: 'Nabil Bank', payee: 'Alpha', amount: '100.00', date: '2026-12-14', chequeType: 'Bearer' },
+  ], {
+    layouts: { 'Nabil Bank': { payee: { top: 1.42 } } },
+    printer: { paper: 'Letter', align: 'left', offsetX: 0.1, offsetY: 0 },
+  });
+  const { window, doc } = boot({ storage });
+
+  doc.getElementById('loadSampleBtn').click();
+
+  const state = stored(window);
+  assert.equal(state.cheques.length, 3, 'sample records replaced the old record');
+  assert.deepEqual(state.layouts, { 'Nabil Bank': { payee: { top: 1.42 } } }, 'calibration kept');
+  assert.deepEqual(state.printer, { paper: 'Letter', align: 'left', offsetX: 0.1, offsetY: 0 });
+  assert.match(doc.getElementById('statusMessage').textContent, /layout profiles kept/i);
+});
+
+test('Clear All Data keeps layout profiles too', () => {
+  const storage = storageWithCheques([
+    { id: 'id-first-001', bankName: 'Nabil Bank', payee: 'Alpha', amount: '100.00', date: '2026-12-14', chequeType: 'Bearer' },
+  ], { layouts: { 'Nabil Bank': { payee: { top: 1.42 } } } });
+  const { window, doc } = boot({ storage });
+
+  doc.getElementById('clearDataBtn').click();
+
+  const state = stored(window);
+  assert.deepEqual(state.cheques, []);
+  assert.deepEqual(state.bankBalances, {});
+  assert.deepEqual(state.layouts, { 'Nabil Bank': { payee: { top: 1.42 } } });
+});
+
+test('Reset Layout Profile reloads that bank\'s preset, not the default profile', () => {
+  const storage = storageWithCheques([
+    { id: 'id-first-001', bankName: 'RBB', payee: 'Alpha', amount: '100.00', date: '2026-12-14', chequeType: 'Bearer' },
+  ]);
+  const { window, doc } = boot({ storage });
+
+  const layoutBank = doc.getElementById('layoutBank');
+  setValue(window, 'layoutBank', 'RBB');
+  assert.equal(layoutBank.value, 'RBB');
+
+  // Save a deliberately wrong value, then reset.
+  setValue(window, 'layout_date_left', '1.5');
+  doc.getElementById('saveLayoutBtn').click();
+  assert.equal(stored(window).layouts.RBB.date.left, 1.5);
+
+  doc.getElementById('resetLayoutBtn').click();
+
+  const presetLeft = window.ChequeApp.findBankPreset('RBB').layout.date.left;
+  assert.equal(doc.getElementById('layout_date_left').value, String(presetLeft));
+  assert.equal(presetLeft, 5.385);
+  assert.equal(stored(window).layouts.RBB, undefined, 'saved profile removed');
+
+  // And the saved profile is really gone from printing too.
+  assert.equal(window.ChequeApp.getLayout(stored(window).layouts, 'RBB').date.left, presetLeft);
+});
+
+test('blank layout fields fall back to the default after saving', () => {
+  const { window, doc } = boot({ storage: fakeStorage() });
+
+  setValue(window, 'layout_payee_width', '');
+  setValue(window, 'layout_date_top', '');
+  doc.getElementById('saveLayoutBtn').click();
+
+  const app = window.ChequeApp;
+  const layout = app.getLayout(stored(window).layouts, null);
+  assert.equal(layout.payee.width, app.DEFAULT_LAYOUT.payee.width);
+  assert.equal(layout.date.top, app.DEFAULT_LAYOUT.date.top);
+});
+
+test('saving a layout with date boxes but a dashed format warns and asks first', () => {
+  const { window, doc, confirmations } = boot({ storage: fakeStorage(), confirmAnswers: [false] });
+
+  setValue(window, 'layout_date_boxWidth', '0.25');
+  setValue(window, 'layout_date_format', 'DD-MM-YYYY');
+  doc.getElementById('saveLayoutBtn').click();
+
+  assert.equal(confirmations.length, 1);
+  assert.match(confirmations[0], /DDMMYYYY/);
+  // Declined: nothing was written at all.
+  assert.equal(window.localStorage.getItem(STORAGE_KEY), null);
+});
+
+test('Download Backup reports success without needing a network', () => {
+  const storage = storageWithCheques([
+    { id: 'id-first-001', bankName: 'Nabil Bank', payee: 'Alpha', amount: '100.00', date: '2026-12-14', chequeType: 'Bearer' },
+  ], { layouts: { 'Nabil Bank': { payee: { top: 1.42 } } } });
+  const { window, doc } = boot({ storage });
+
+  doc.getElementById('backupBtn').click();
+  assert.match(doc.getElementById('statusMessage').textContent, /Backup downloaded/);
+  assert.match(doc.getElementById('statusMessage').className, /status-success/);
+});
+
+// ---------------------------------------------------------------------------
+// Edit flow keeps identity and the print stamp (item 16)
+// ---------------------------------------------------------------------------
+
+test('editing a cheque keeps its id and printed stamp and rebalances once', () => {
+  const storage = storageWithCheques([
+    { id: 'id-first-001', bankName: 'Nabil Bank', payee: 'Alpha', amount: '1000.00', date: '2026-12-14', chequeType: 'Bearer', printedAt: '2026-12-14T09:31:00' },
+  ], { bankBalances: { 'Nabil Bank': 9000 } });
+  const { window, doc } = boot({ storage });
+
+  const editButton = Array.from(rows(window)[0].querySelectorAll('button')).find((b) => b.textContent === 'Edit');
+  editButton.click();
+  assert.equal(doc.getElementById('submitBtn').textContent, 'Update Cheque');
+
+  setValue(window, 'amount', '2500');
+  submit(window);
+
+  const state = stored(window);
+  assert.equal(state.cheques.length, 1);
+  assert.equal(state.cheques[0].id, 'id-first-001');
+  assert.equal(state.cheques[0].amount, '2500.00');
+  assert.equal(state.cheques[0].printedAt, '2026-12-14T09:31:00');
+  // 9000 stored + 1000 restored - 2500 = 7500 (deducted once, not twice).
+  assert.equal(state.bankBalances['Nabil Bank'], 7500);
+  assert.equal(doc.getElementById('submitBtn').textContent, 'Add Cheque');
+});
+
+test('validation errors focus the first bad field and block the save', () => {
+  const { window, doc } = boot({ storage: fakeStorage() });
+
+  fillCheque(window, { payee: '', amount: '' });
+  submit(window);
+
+  const status = doc.getElementById('statusMessage');
+  assert.match(status.textContent, /Payee name is required/);
+  assert.match(status.textContent, /Amount is required/);
+  assert.match(status.className, /status-error/);
+  assert.equal(stored(window), null, 'nothing persisted');
+  assert.equal(doc.activeElement, doc.getElementById('payee'));
+});
+
+test('an impossible date never reaches storage', () => {
+  const { window, doc } = boot({ storage: fakeStorage() });
+
+  // <input type="date"> already refuses 2025-02-31, leaving the field empty...
+  fillCheque(window, { date: '2025-02-31' });
+  assert.equal(doc.getElementById('date').value, '');
+  submit(window);
+
+  // ...and the app blocks the save rather than storing a guess.
+  assert.match(doc.getElementById('statusMessage').textContent, /Date is required/);
+  assert.match(doc.getElementById('statusMessage').className, /status-error/);
+  assert.equal(window.localStorage.getItem(STORAGE_KEY), null);
+});
+
+test('sorting reorders rows but keeps record numbers and checkbox ids', () => {
+  const storage = storageWithCheques([
+    { id: 'id-first-001', bankName: 'Nabil Bank', payee: 'Small', amount: '10.00', date: '2026-12-14', chequeType: 'Bearer' },
+    { id: 'id-second-02', bankName: 'Sanima Bank', payee: 'Large', amount: '9000.00', date: '2026-12-15', chequeType: 'Bearer' },
+  ]);
+  const { window, doc } = boot({ storage });
+
+  setValue(window, 'chequeSort', 'amount-desc');
+  let visible = rows(window);
+  assert.match(visible[0].textContent, /Large/);
+  // The row still shows its original record number and keeps its own id.
+  assert.equal(visible[0].children[1].textContent, '2');
+  assert.equal(visible[0].querySelector('.cheque-select').dataset.id, 'id-second-02');
+
+  setValue(window, 'chequeSort', 'record');
+  visible = rows(window);
+  assert.match(visible[0].textContent, /Small/);
+  assert.equal(visible[0].children[1].textContent, '1');
+});
