@@ -29,6 +29,9 @@ the exact position of the leaf, and export records to PDF/Excel.
   in inches) that moves every printed field together, live in the preview and identically on
   the printed leaf, saved per layout profile. Ideal when the whole print is off by a hair and
   re-measuring every field would risk a layout you have already calibrated.
+- **Nudge one field**: click the field in the preview (or pick it from the list), then use the
+  arrow keys to move just that field — Shift for four steps, `Esc` to deselect. Each move is
+  saved to the layout profile, so the printed leaf follows the preview.
 - 8-box (`DDMMYYYY`) and 6-box (`DDMMYY`) date leaves, plus `DD-MM-YY`/`DD/MM/YY` text dates.
 - The app version is shown in the header, so it is obvious which build a browser has cached.
 - Layout validation before saving/printing: date boxes that do not match the date format,
@@ -146,6 +149,24 @@ drift out of step with the per-field positions, and a nudge of 0 prints byte-ide
 to a build without the feature. Validation counts the nudge, so a shift that would push text
 off the leaf is warned about before printing.
 
+### Nudge one field
+
+When only *one* thing is off (the payee sits too far left but the date is right), do not move
+the whole print:
+
+1. Click the field in the preview. Every printed element has a click target; the selected one
+   is outlined and labelled, and the **Nudge one field** row shows its exact `left`/`top` in
+   inches. Picking it from the list beside the arrows does the same thing.
+2. Use the **arrow keys** (or the four arrow buttons) to move that field by the **Step** above —
+   1/64 in to 1/8 in — and hold **Shift** for four steps at once. `Esc` or **Clear** deselects.
+3. The position is saved to the layout profile immediately and the **Left**/**Top** inputs in
+   Print Layout Settings update with it, so nothing is lost if you close the tab.
+
+The click targets exist only in the preview: they are never part of the printed document (a
+test asserts the print area contains none). Field nudges add to the global **Nudge all text**
+offset, so a small per-field correction survives a later paper-feed recalibration of the whole
+print.
+
 ### Measuring a real cheque leaf
 
 Open **Print Layout Settings → How to measure your cheque leaf** for a demo cheque with rulers,
@@ -205,10 +226,14 @@ sanitisation and the BS calendar table invariants. `dom.test.js` loads the real 
 and exercises the form, filters, duplicate guard, printed stamp, layout reset, backup button
 and both destructive actions.
 
-The **Nudge all text** and 6-box date behaviour are covered on both levels: the pure offset
-normalisation, clamping and merge, the nudge-aware validation, the rendered ink layer in the
-preview, the arrow/typed/reset/keyboard controls, that the saved offset survives a layout
-save, and that print output carries exactly the offset the preview shows.
+The **Nudge all text**, **Nudge one field** and 6-box date behaviour are covered on both
+levels: the pure offset normalisation, clamping and merge, the nudge-aware validation, the
+rendered ink layer in the preview, the arrow/typed/reset/keyboard controls, the click targets
+(one per drawn field, positioned from the layout), that a field move touches no other field,
+that keys typed into a text input or the all-text panel never move the selected field, that a
+field cannot be nudged off the leaf, that the layout table follows, that the saved offsets
+survive a layout save, and that print output carries exactly what the preview shows and no
+click targets.
 
 CI runs the same commands on Node 22 and 24 for every push and pull request
 (`.github/workflows/ci.yml`).

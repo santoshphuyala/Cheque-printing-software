@@ -157,6 +157,65 @@
             height: 100%;
         }
 
+        /* Click targets over the preview: one per printed field. Preview only. */
+        .cheque-hits {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+        }
+
+        .cheque-hit {
+            position: absolute;
+            border: 1px dashed transparent;
+            border-radius: 3px;
+            cursor: pointer;
+        }
+
+        .cheque-hit:hover {
+            border-color: #93c5fd;
+            background: rgba(59, 130, 246, 0.08);
+        }
+
+        .cheque-hit.is-selected {
+            border: 2px dashed #0d6efd;
+            background: rgba(59, 130, 246, 0.10);
+        }
+
+        .cheque-hit.is-selected::after {
+            content: attr(data-label);
+            position: absolute;
+            top: -1.2rem;
+            left: -2px;
+            font: 600 10px/1.4 system-ui, -apple-system, 'Segoe UI', sans-serif;
+            color: #0d6efd;
+            background: #eff6ff;
+            border: 1px solid #bfdbfe;
+            border-radius: 3px;
+            padding: 0 4px;
+            white-space: nowrap;
+        }
+
+        .field-nudge {
+            border: 1px solid #cbd5e1;
+            border-radius: 6px;
+            padding: 0.625rem 0.75rem;
+            background: #fff;
+        }
+
+        .field-select {
+            width: 13rem;
+        }
+
+        /* Version badge sits inside the h1, so it must not inherit the title's size. */
+        #appVersion {
+            font-size: 0.3em;
+            font-weight: 600;
+            vertical-align: middle;
+            letter-spacing: 0.02em;
+        }
+
         .nudge-panel {
             border: 1px solid #cbd5e1;
             border-radius: 6px;
@@ -518,7 +577,7 @@
                 <h2 class="h4 mb-0 text-primary">Preview</h2>
                 <span class="small-note" id="chequePreviewMeta"></span>
             </div>
-            <div class="cheque-preview-stage" id="chequePreviewStage" aria-hidden="true">
+            <div class="cheque-preview-stage" id="chequePreviewStage" role="group" aria-label="Cheque preview - click a field to nudge it">
                 <div class="cheque-preview-scaler" id="chequePreviewScaler"></div>
             </div>
             <p class="small-note mb-0 text-muted" id="chequePreviewNote">Enter a payee and an amount to see the cheque as it will print.</p>
@@ -553,6 +612,30 @@
                     <div class="nudge-read" id="nudgeRead" aria-live="polite"></div>
                 </div>
                 <p class="small-note mb-0 mt-2">Moves <strong>every</strong> printed field together, in this preview and on the printed leaf, without changing each field's own position. Saved for <strong id="nudgeProfile">Default (all banks)</strong> and included in backups. Click the arrows to use the panel's keyboard focus, then arrow keys nudge too (Shift = 4 steps).</p>
+            </div>
+
+            <!-- Nudge one field: click it in the preview, then use the arrow keys. -->
+            <div class="field-nudge mt-2" id="fieldNudge">
+                <div class="d-flex flex-wrap align-items-center gap-2">
+                    <label class="form-label mb-0" for="fieldSelect">Nudge one field</label>
+                    <select class="form-select form-select-sm field-select" id="fieldSelect">
+                        <option value="">Click a field in the preview…</option>
+                        <option value="date">Date</option>
+                        <option value="payee">Payee</option>
+                        <option value="amountWords">Amount in words</option>
+                        <option value="amount">Amount</option>
+                        <option value="acPayee">A/C Payee mark</option>
+                    </select>
+                    <div class="btn-group btn-group-sm" role="group" aria-label="Move the selected field">
+                        <button type="button" class="btn btn-outline-primary" id="fieldLeft" aria-label="Move the selected field left">&#9664;</button>
+                        <button type="button" class="btn btn-outline-primary" id="fieldUp" aria-label="Move the selected field up">&#9650;</button>
+                        <button type="button" class="btn btn-outline-primary" id="fieldDown" aria-label="Move the selected field down">&#9660;</button>
+                        <button type="button" class="btn btn-outline-primary" id="fieldRight" aria-label="Move the selected field right">&#9654;</button>
+                    </div>
+                    <span class="nudge-read" id="fieldRead">No field selected.</span>
+                    <button type="button" class="btn btn-outline-secondary btn-sm" id="fieldClear">Clear</button>
+                </div>
+                <p class="small-note mb-0 mt-2">Click a field in the preview (or pick one above), then use the <strong>arrow keys</strong> to move just that field by the <strong>Step</strong> above; <strong>Shift</strong> moves four steps. <strong>Esc</strong> clears the selection. Each move is saved to the layout profile, so the printed leaf matches the preview.</p>
             </div>
         </div>
 

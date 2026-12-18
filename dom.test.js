@@ -950,3 +950,197 @@ domTest('the header shows the app version so a user can tell which build they ru
   assert.ok(badge, 'there is a version badge');
   assert.equal(badge.textContent, 'v' + app.APP_VERSION);
 });
+
+// ---------------------------------------------------------------------------
+// Nudge one field: click it in the preview, then arrow-key it
+// ---------------------------------------------------------------------------
+
+function hitTargets(window) {
+  return Array.from(window.document.querySelectorAll('#chequePreviewScaler .cheque-hit'));
+}
+
+function hitFor(window, field) {
+  return window.document.querySelector('#chequePreviewScaler .cheque-hit[data-field="' + field + '"]');
+}
+
+function pressKey(window, key, options) {
+  const event = new window.KeyboardEvent('keydown', Object.assign({ key, bubbles: true, cancelable: true }, options || {}));
+  (options && options.target ? options.target : window.document).dispatchEvent(event);
+  return event;
+}
+
+function selectedFieldValue(window) {
+  return window.document.getElementById('fieldSelect').value;
+}
+
+function storedField(window, field) {
+  const raw = window.localStorage.getItem(STORAGE_KEY);
+  const layouts = (raw && JSON.parse(raw).layouts) || {};
+  const profile = layouts.__default__ || {};
+  return profile[field] || null;
+}
+
+domTest('the preview offers one click target per printed field, positioned from the layout', () => {
+  const { window } = boot({ storage: storageWithCheques([]) });
+  fillCheque(window, { bankNameInput: '', payee: 'Ram Bahadur', amount: '1234.50' });
+
+  const targets = hitTargets(window);
+  assert.deepEqual(targets.map((el) => el.dataset.field), ['date', 'payee', 'amountWords', 'amount'],
+    'a Bearer cheque has four targets (the A/C mark is absent)');
+
+  // The payee target sits exactly where the payee prints, in inches.
+  const payee = hitFor(window, 'payee');
+  const printedPayee = previewCheque(window).querySelector('.cheque-payee');
+  assert.equal(payee.style.left, printedPayee.style.left, 'the target lines up with the printed field');
+  assert.equal(payee.style.top, printedPayee.style.top);
+  assert.match(payee.style.width, /in$/, 'sized in inches, like everything else on the leaf');
+
+  // The A/C Payee target appears with the crossing.
+  setValue(window, 'chequeType', 'A/c Payee');
+  assert.equal(hitTargets(window).length, 5);
+  assert.ok(hitFor(window, 'acPayee'), 'the crossing can be nudged too');
+});
+
+domTest('clicking a field in the preview selects it and shows where it is', () => {
+  const { window } = boot({ storage: storageWithCheques([]) });
+  fillCheque(window, { bankNameInput: '', payee: 'Ram Bahadur', amount: '1234.50' });
+
+  hitFor(window, 'payee').click();
+
+  assert.equal(selectedFieldValue(window), 'payee', 'the dropdown follows the click');
+  assert.match(window.document.getElementById('fieldRead').textContent, /^Payee: left [\d.-]+ in, top [\d.-]+ in$/);
+  assert.equal(hitFor(window, 'payee').classList.contains('is-selected'), true);
+  assert.equal(hitFor(window, 'amount').classList.contains('is-selected'), false, 'only one field is selected');
+
+  // Picking from the dropdown works the same way, and Clear empties it.
+  setValue(window, 'fieldSelect', 'amount');
+  assert.equal(hitFor(window, 'amount').classList.contains('is-selected'), true);
+  window.document.getElementById('fieldClear').click();
+  assert.equal(selectedFieldValue(window), '', 'cleared');
+  assert.equal(window.document.getElementById('fieldRead').textContent, 'No field selected.');
+  assert.equal(hitTargets(window).filter((el) => el.classList.contains('is-selected')).length, 0);
+});
+
+domTest('arrow keys move only the selected field, by the chosen step, and save it', () => {
+  const { window } = boot({ storage: storageWithCheques([]) });
+  fillCheque(window, { bankNameInput: '', payee: 'Ram Bahadur', amount: '1234.50' });
+  setValue(window, 'nudgeStep', '0.0625');
+  hitFor(window, 'payee').click();
+
+  const before = {
+    payeeLeft: parseFloat(previewCheque(window).querySelector('.cheque-payee').style.left),
+    amountLeft: parseFloat(previewCheque(window).querySelector('.cheque-amount').style.left),
+    ink: nudgeTransform(previewCheque(window)),
+  };
+
+  // Each move re-renders the preview, so always re-query the element.
+  const payeeLeft = () => parseFloat(previewCheque(window).querySelector('.cheque-payee').style.left);
+  pressKey(window, 'ArrowRight');
+  assert.equal(payeeLeft().toFixed(4), (before.payeeLeft + 0.0625).toFixed(4),
+    'the payee moves right by one step');
+  assert.equal(parseFloat(previewCheque(window).querySelector('.cheque-amount').style.left), before.amountLeft,
+    'the other fields stay where they were');
+  assert.equal(nudgeTransform(previewCheque(window)), before.ink, 'the global nudge is untouched');
+
+  // Down then up, and Shift for four steps at once.
+  pressKey(window, 'ArrowDown');
+  pressKey(window, 'ArrowUp', { shiftKey: true });
+  pressKey(window, 'ArrowRight', { shiftKey: true });
+  const expectedLeft = before.payeeLeft + 0.0625 + 0.0625 * 4;
+  assert.equal(payeeLeft().toFixed(4), expectedLeft.toFixed(4), 'Shift = 4 steps');
+  assert.match(window.document.getElementById('fieldRead').textContent, /Payee: left /);
+
+  const saved = storedField(window, 'payee');
+  assert.equal(saved.left.toFixed(4), expectedLeft.toFixed(4), 'saved to the layout profile');
+  assert.equal(typeof saved.top, 'number', 'top is saved alongside left');
+
+  // Selecting nothing means the arrow keys do nothing at all.
+  window.document.getElementById('fieldClear').click();
+  const leftAfterClear = previewCheque(window).querySelector('.cheque-payee').style.left;
+  pressKey(window, 'ArrowLeft');
+  assert.equal(previewCheque(window).querySelector('.cheque-payee').style.left, leftAfterClear);
+});
+
+domTest('a field cannot be nudged off the leaf, and Escape clears the selection', () => {
+  const { window } = boot({ storage: storageWithCheques([]) });
+  fillCheque(window, { bankNameInput: '', payee: 'Ram Bahadur', amount: '1234.50' });
+  setValue(window, 'nudgeStep', '0.125');
+  hitFor(window, 'payee').click();
+
+  // 0.8 in of room to the left edge: six 1/8 in steps reach it, a seventh would leave the leaf.
+  for (let i = 0; i < 12; i += 1) pressKey(window, 'ArrowLeft');
+  assert.equal(previewCheque(window).querySelector('.cheque-payee').style.left, '0in', 'stops at the leaf edge');
+
+  pressKey(window, 'Escape');
+  assert.equal(selectedFieldValue(window), '', 'Escape clears the selection');
+});
+
+domTest('arrow keys typed into a form field never move the selected field', () => {
+  const { window, doc } = boot({ storage: storageWithCheques([]) });
+  fillCheque(window, { bankNameInput: '', payee: 'Ram Bahadur', amount: '1234.50' });
+  hitFor(window, 'payee').click();
+
+  const payeeInput = doc.getElementById('payee');
+  payeeInput.focus();
+  assert.equal(doc.activeElement, payeeInput, 'focus is in the text input');
+  const before = previewCheque(window).querySelector('.cheque-payee').style.left;
+  pressKey(window, 'ArrowRight', { target: payeeInput });
+  assert.equal(previewCheque(window).querySelector('.cheque-payee').style.left, before,
+    'the caret keeps its arrow keys');
+
+  // The global nudge panel keeps its own keys too, so the two never fire together.
+  doc.getElementById('payee').blur();
+  const panel = doc.getElementById('nudgePanel');
+  panel.focus();
+  const fieldBefore = previewCheque(window).querySelector('.cheque-payee').style.left;
+  pressKey(window, 'ArrowRight', { target: panel });
+  assert.equal(previewCheque(window).querySelector('.cheque-payee').style.left, fieldBefore,
+    'field nudge does not fire while the all-text panel has focus');
+  assert.equal(nudgeTransform(previewCheque(window)), 'translate(0.0625in, 0in)', 'the panel nudged all text instead');
+});
+
+domTest('a nudged field prints where the preview shows it, and the click targets never print', async () => {
+  const storage = storageWithCheques([
+    { id: 'id-field-1', bankName: '', payee: 'Gamma', amount: '300.00', date: '2026-12-14', chequeType: 'Bearer' },
+  ]);
+  const { window, doc } = boot({ storage });
+  fillCheque(window, { bankNameInput: '', payee: 'Gamma', amount: '300.00' });
+
+  setValue(window, 'nudgeStep', '0.03125');
+  hitFor(window, 'payee').click();
+  pressKey(window, 'ArrowUp');
+  pressKey(window, 'ArrowUp');
+  const previewTop = previewCheque(window).querySelector('.cheque-payee').style.top;
+
+  doc.querySelectorAll('.cheque-select').forEach((box) => {
+    box.checked = true;
+    box.dispatchEvent(new window.Event('change', { bubbles: true }));
+  });
+  doc.getElementById('printSelectedBtn').click();
+  await wait(80);
+
+  const printed = doc.querySelector('#printableArea .cheque-payee');
+  assert.equal(printed.style.top, previewTop, 'the printed payee is where the preview showed it');
+  assert.equal(doc.querySelectorAll('#printableArea .cheque-hit').length, 0, 'click targets are preview-only');
+  assert.equal(doc.querySelectorAll('#printableArea .cheque-hits').length, 0);
+
+  finishPrint(window);
+  await wait(10);
+});
+
+domTest('moving a field keeps the layout table in step', () => {
+  const { window, doc } = boot({ storage: storageWithCheques([]) });
+  fillCheque(window, { bankNameInput: '', payee: 'Ram Bahadur', amount: '1234.50' });
+  setValue(window, 'nudgeStep', '0.0625');
+  const leftInput = doc.getElementById('layout_payee_left');
+  assert.ok(leftInput, 'the layout table has a payee left input');
+  const tableBefore = leftInput.value;
+
+  hitFor(window, 'payee').click();
+  pressKey(window, 'ArrowRight');
+
+  assert.notEqual(leftInput.value, tableBefore, 'the table shows the new position');
+  assert.equal(leftInput.value, String(storedField(window, 'payee').left),
+    'the table and the saved layout agree');
+  assert.equal(doc.getElementById('layout_payee_top').value, String(storedField(window, 'payee').top));
+});

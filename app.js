@@ -1833,9 +1833,174 @@
       });
     }
 
+    // ---------------------------
+    // Nudge one field: click it in the preview, then arrow-key it
+    // ---------------------------
+    const fieldSelectEl = document.getElementById('fieldSelect');
+    const fieldReadEl = document.getElementById('fieldRead');
+    let selectedField = null;
+    const MIN_HIT_IN = 0.3;
+    // Which printed element each layout field draws as; a field that is not drawn (an A/C Payee
+    // crossing on a Bearer cheque) gets no click target.
+    const CHEQUE_FIELD_SELECTOR = {
+      date: '.cheque-date',
+      payee: '.cheque-payee',
+      amountWords: '.cheque-amount-words',
+      amount: '.cheque-amount',
+      acPayee: '.cheque-ac-payee',
+    };
+
+    function previewLayout() {
+      const profile = nudgeProfileName();
+      return getLayout(state.layouts, profile === '__default__' ? null : profile);
+    }
+
+    function inchText(value) {
+      const n = Number(value);
+      return Number.isFinite(n) ? (Math.round(n * 1000) / 1000).toFixed(3) : '-';
+    }
+
+    function renderFieldNudge() {
+      if (fieldSelectEl) fieldSelectEl.value = selectedField || '';
+      if (!fieldReadEl) return;
+      if (!selectedField) {
+        fieldReadEl.textContent = 'No field selected.';
+        return;
+      }
+      const field = previewLayout()[selectedField] || {};
+      fieldReadEl.textContent = LAYOUT_FIELD_LABELS[selectedField] + ': left ' + inchText(field.left) +
+        ' in, top ' + inchText(field.top) + ' in';
+    }
+
+    function setSelectedField(key) {
+      selectedField = key || null;
+      renderPreview();
+    }
+
+    /**
+     * One click target per printed field, drawn inside the ink layer so the global nudge
+     * transform carries the targets along with the text. Boxes come from the layout (not
+     * from measured pixels), so they line up with what actually prints.
+     */
+    function mountFieldPicker(chequeEl, layout) {
+      if (!chequeEl || !layout) return;
+      const ink = chequeEl.querySelector('.cheque-ink');
+      if (!ink) return;
+      const layer = document.createElement('div');
+      layer.className = 'cheque-hits';
+      Object.keys(LAYOUT_FIELD_LABELS).forEach((key) => {
+        if (!ink.querySelector(CHEQUE_FIELD_SELECTOR[key])) return;
+        const field = layout[key] || {};
+        const left = Number(field.left);
+        const top = Number(field.top);
+        if (!Number.isFinite(left) || !Number.isFinite(top)) return;
+        const fontSizeIn = (Number(field.fontSize) || 14) / 96;
+        const lines = key === 'amountWords' ? 2 : 1;
+        // Grow each box to a minimum size so a single line of small text is easy to hit.
+        const width = Math.max(Number(field.width) || 0, MIN_HIT_IN);
+        const height = Math.max(fontSizeIn * 1.5 * lines, MIN_HIT_IN);
+        const hit = document.createElement('div');
+        hit.className = 'cheque-hit' + (key === selectedField ? ' is-selected' : '');
+        hit.dataset.field = key;
+        hit.dataset.label = LAYOUT_FIELD_LABELS[key];
+        hit.style.left = left + 'in';
+        hit.style.top = top + 'in';
+        hit.style.width = width + 'in';
+        hit.style.height = height + 'in';
+        hit.setAttribute('role', 'button');
+        hit.setAttribute('tabindex', '-1');
+        hit.setAttribute('aria-label', 'Select ' + LAYOUT_FIELD_LABELS[key] + ' to nudge');
+        hit.addEventListener('click', function (e) {
+          e.stopPropagation();
+          setSelectedField(key);
+        });
+        layer.appendChild(hit);
+      });
+      ink.appendChild(layer);
+    }
+
+    // The layout table shows the same profile: keep its Left/Top inputs in step.
+    function syncLayoutFormField(key, left, top) {
+      if (layoutFormProfile() !== nudgeProfileName()) return;
+      const leftEl = document.getElementById('layout_' + key + '_left');
+      const topEl = document.getElementById('layout_' + key + '_top');
+      if (leftEl) leftEl.value = String(left);
+      if (topEl) topEl.value = String(top);
+    }
+
+    function nudgeFieldBy(dx, dy, multiplier) {
+      const key = selectedField;
+      if (!key) return false;
+      const profile = nudgeProfileName();
+      const layout = getLayout(state.layouts, profile === '__default__' ? null : profile);
+      const field = layout[key] || {};
+      const left = Number(field.left);
+      const top = Number(field.top);
+      if (!Number.isFinite(left) || !Number.isFinite(top)) return false;
+      const page = layout.page || {};
+      const maxLeft = Math.max(0, (Number(page.width) || 0) - 0.05);
+      const maxTop = Math.max(0, (Number(page.height) || 0) - 0.05);
+      const step = nudgeStepInches() * (multiplier || 1);
+      const round = (v) => Math.round(v * 10000) / 10000;
+      // Keep the field on the leaf: a field that starts off the edge could never print.
+      const nextLeft = round(Math.min(Math.max(left + dx * step, 0), maxLeft));
+      const nextTop = round(Math.min(Math.max(top + dy * step, 0), maxTop));
+      if (nextLeft === left && nextTop === top) return false;
+
+      const existing = state.layouts && state.layouts[profile] && typeof state.layouts[profile] === 'object'
+        ? state.layouts[profile] : {};
+      const updated = Object.assign({}, existing);
+      updated[key] = Object.assign({},
+        existing[key] && typeof existing[key] === 'object' ? existing[key] : {},
+        { left: nextLeft, top: nextTop });
+      state.layouts = state.layouts || {};
+      state.layouts[profile] = updated;
+      persist();
+      syncLayoutFormField(key, nextLeft, nextTop);
+      renderPreview();
+      return true;
+    }
+
+    if (fieldSelectEl) {
+      fieldSelectEl.addEventListener('change', function () { setSelectedField(fieldSelectEl.value); });
+    }
+    const fieldClearBtn = document.getElementById('fieldClear');
+    if (fieldClearBtn) {
+      fieldClearBtn.addEventListener('click', function () { setSelectedField(null); });
+    }
+    [['fieldLeft', -1, 0], ['fieldRight', 1, 0], ['fieldUp', 0, -1], ['fieldDown', 0, 1]].forEach((spec) => {
+      const el = document.getElementById(spec[0]);
+      if (el) el.addEventListener('click', function () { nudgeFieldBy(spec[1], spec[2]); });
+    });
+
+    /**
+     * Arrow keys move the selected field. Text inputs, selects and the global nudge panel
+     * keep their own keys, so typing and the all-text nudge are never hijacked.
+     */
+    if (typeof document !== 'undefined' && document.addEventListener) {
+      document.addEventListener('keydown', function (e) {
+        if (!selectedField) return;
+        if (e.key === 'Escape') { setSelectedField(null); return; }
+        const active = document.activeElement;
+        const tag = active && active.tagName ? String(active.tagName).toUpperCase() : '';
+        if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA' || (active && active.isContentEditable)) return;
+        if (nudgePanel && active && nudgePanel.contains(active)) return;
+        const mult = e.shiftKey ? 4 : 1;
+        let dx = 0;
+        let dy = 0;
+        if (e.key === 'ArrowLeft') dx = -1;
+        else if (e.key === 'ArrowRight') dx = 1;
+        else if (e.key === 'ArrowUp') dy = -1;
+        else if (e.key === 'ArrowDown') dy = 1;
+        else return;
+        if (nudgeFieldBy(dx, dy, mult)) e.preventDefault();
+      });
+    }
+
     function renderPreview() {
       renderAmountWords();
       renderNudgeControls();
+      renderFieldNudge();
       if (!previewStage || !previewScaler) return;
       const cheque = getFormCheque();
       const previewable = !!(String(cheque.payee).trim() || String(cheque.amount).trim());
@@ -1857,6 +2022,7 @@
       const chequeEl = built.page.querySelector('.cheque');
       if (!chequeEl) return;
       previewScaler.appendChild(chequeEl);
+      mountFieldPicker(chequeEl, layout);
 
       const pxPerIn = 96;
       const widthPx = pageSize.width * pxPerIn;
