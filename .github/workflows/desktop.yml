@@ -1,0 +1,118 @@
+name: Desktop installers
+
+# Builds the desktop setup file. The browser app needs none of this: it is the same static
+# files, wrapped in Electron, and the installers are produced here rather than committed.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    tags: ['v*']
+    paths:
+      - 'desktop/**'
+      - 'build/**'
+      - 'vendor/**'
+      - 'index.html'
+      - 'app.js'
+      - 'bs-calendar.js'
+      - 'package.json'
+      - 'package-lock.json'
+      - '.github/workflows/desktop.yml'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: desktop-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: ${{ matrix.label }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            label: Windows setup (.exe)
+            artifact: windows-setup
+            paths: |
+              dist-desktop/*.exe
+          - os: ubuntu-latest
+            label: Linux (AppImage + .deb)
+            artifact: linux
+            paths: |
+              dist-desktop/*.AppImage
+              dist-desktop/*.deb
+          - os: macos-latest
+            label: macOS (.dmg)
+            artifact: macos
+            paths: |
+              dist-desktop/*.dmg
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+
+      # Proves the shell actually loads the app: origin, version badge, storage that survives a
+      # reload, and a print DOM that builds. Xvfb gives Linux a display to run Electron in.
+      - name: Smoke-test the desktop shell (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq xvfb
+          xvfb-run -a npm run desktop:smoke
+
+      - name: Smoke-test the desktop shell (Windows/macOS)
+        if: runner.os != 'Linux'
+        continue-on-error: true
+        run: npm run desktop:smoke
+
+      - name: Build installers
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: npm run desktop:dist
+
+      - name: List what was produced
+        shell: bash
+        run: |
+          echo "### ${{ matrix.label }}" >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          ls -lh dist-desktop/ | tee -a "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: ${{ matrix.paths }}
+          if-no-files-found: error
+          retention-days: 30
+
+      # A tag is the download link: every installer lands on one release page.
+      - name: Attach installers to the release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist-desktop/*.exe
+            dist-desktop/*.dmg
+            dist-desktop/*.AppImage
+            dist-desktop/*.deb
+          fail_on_unmatched_files: false
+          body: |
+            Desktop installers for Cheque Printer, built from the tagged commit.
+
+            - **Windows** — `Cheque-Printer-Setup-<version>.exe` (unsigned: Windows SmartScreen will ask for confirmation)
+            - **macOS** — `Cheque-Printer-<version>-<arch>.dmg` (unsigned: right-click → Open the first time)
+            - **Linux** — `Cheque-Printer-<version>-x86_64.AppImage` or the `.deb`
+
+            The browser app at https://santoshphuyala.github.io/Cheque-printing-software/ needs no install.
