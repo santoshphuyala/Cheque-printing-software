@@ -4,6 +4,8 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Cheque Printer</title>
+    <meta name="author" content="Santosh Phuyal">
+    <meta name="description" content="Cheque printing for Nepali banks: amount in words, per-bank print calibration and PDF/Excel export. Developed by Santosh Phuyal.">
     <!-- Dependencies are vendored in ./vendor (see vendor/README.md) so the app works offline
          and no third-party CDN script can read the cheque data stored in this browser. -->
     <link href="vendor/bootstrap.min.css" rel="stylesheet">
@@ -141,6 +143,19 @@
         .layout-fieldset .form-select {
             font-size: 0.85rem;
             padding: 4px 8px;
+        }
+
+        .app-footer {
+            margin: 2rem 0 1.5rem;
+            padding-top: 1rem;
+            border-top: 1px solid #e2e8f0;
+            font-size: 0.85rem;
+            color: #64748b;
+            text-align: center;
+        }
+
+        .app-footer strong {
+            color: #334155;
         }
 
         .small-note {
@@ -925,6 +940,12 @@
                 </div>
             </details>
         </div>
+
+        <footer class="app-footer">
+            <strong>Cheque Printer</strong> — developed by <strong>Santosh Phuyal</strong>.
+            &copy; 2026 Santosh Phuyal &middot; MIT licensed.<br>
+            Records, layouts and backups stay on this computer.
+        </footer>
 
     </div>
 

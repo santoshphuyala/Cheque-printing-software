@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Cheque Printer",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "identifier": "np.chequeprinter.desktop",
   "build": {
     "beforeBuildCommand": "node scripts/stage-frontend.mjs",
@@ -27,7 +27,10 @@
   },
   "bundle": {
     "active": true,
-    "targets": ["nsis", "dmg"],
+    "targets": [
+      "nsis",
+      "dmg"
+    ],
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
@@ -35,7 +38,7 @@
       "icons/icon.icns",
       "icons/icon.ico"
     ],
-    "copyright": "MIT licensed",
+    "copyright": "Copyright (c) 2026 Santosh Phuyal",
     "category": "Finance",
     "shortDescription": "Offline cheque printing for Nepali banks",
     "longDescription": "Writes Nepali bank cheques on a plain-paper-aware layout: amount in words with lakh/crore grouping, per-bank print calibration, A/C Payee crossing, Bikram Sambat dates and PDF/Excel export. Records stay on this computer.",
@@ -43,8 +46,11 @@
       "nsis": {
         "installMode": "currentUser",
         "displayLanguageSelector": false,
-        "languages": ["English"]
+        "languages": [
+          "English"
+        ]
       }
-    }
+    },
+    "publisher": "Santosh Phuyal"
   }
 }

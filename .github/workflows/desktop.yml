@@ -135,7 +135,10 @@ jobs:
             src-tauri/target/release/bundle/dmg/*.dmg
           fail_on_unmatched_files: false
           body: |
-            Desktop installers for Cheque Printer, built with Tauri from the tagged commit.
+            Desktop installers for **Cheque Printer**, developed by **Santosh Phuyal**.
+            © 2026 Santosh Phuyal, MIT licensed.
+
+            Built with Tauri from the tagged commit.
 
             - **Windows** — `Cheque Printer_<version>_x64-setup.exe` (unsigned: Windows SmartScreen will ask for confirmation)
             - **macOS** — `Cheque Printer_<version>_<arch>.dmg` (unsigned: right-click → Open the first time)
