@@ -61,6 +61,11 @@ const {
   BACKUP_VERSION,
   MAX_PAYEE_LEN,
   LAYOUT_FIELDS,
+  chequePlacement,
+  pushRecentPayee,
+  normalizeRecentPayees,
+  describeAmount,
+  RECENT_PAYEE_LIMIT,
 } = require('./app.js');
 
 // Minimal localStorage stand-in so persistence, corruption and quota paths are testable.
@@ -348,14 +353,14 @@ test('stars and baseline helpers', () => {
 test('getPrintSheet places the cheque where the leaf is fed', () => {
   const cheque = { width: 7.5, height: 3.5 };
   assert.deepEqual(normalizePrinter(undefined), DEFAULT_PRINTER);
-  assert.deepEqual(getPrintSheet(undefined, cheque), { width: 8.27, height: 11.69, css: 'A4 portrait', left: 0.385, top: 0 });
+  assert.deepEqual(getPrintSheet(undefined, cheque), { width: 8.27, height: 11.69, css: 'A4 portrait', left: 0.385, top: 0, rotate: 0 });
   assert.equal(getPrintSheet({ paper: 'A4', align: 'left' }, cheque).left, 0);
   assert.equal(getPrintSheet({ paper: 'A4', align: 'right' }, cheque).left, 0.77);
   assert.deepEqual(getPrintSheet({ paper: 'Letter', align: 'center', offsetX: '-0.1', offsetY: 0.05 }, cheque),
-    { width: 8.5, height: 11, css: 'letter portrait', left: 0.4, top: 0.05 });
+    { width: 8.5, height: 11, css: 'letter portrait', left: 0.4, top: 0.05, rotate: 0 });
   assert.deepEqual(getPrintSheet({ paper: 'cheque', align: 'right', offsetX: 0.02 }, { width: 8, height: 3.667 }),
-    { width: 8, height: 3.667, css: '8in 3.667in', left: 0.02, top: 0 });
-  assert.deepEqual(normalizePrinter({ paper: 'B5', align: 'middle', offsetX: 'x', offsetY: 9 }), { paper: 'A4', align: 'center', offsetX: 0, offsetY: 3 });
+    { width: 8, height: 3.667, css: '8in 3.667in', left: 0.02, top: 0, rotate: 0 });
+  assert.deepEqual(normalizePrinter({ paper: 'B5', align: 'middle', offsetX: 'x', offsetY: 9 }), { paper: 'A4', align: 'center', offsetX: 0, offsetY: 3, rotate: 0 });
 });
 
 test('mmToLayoutInches converts ruler readings to layout values', () => {
@@ -633,7 +638,7 @@ test('saveState then loadState round-trips records, balances, layouts and printe
   assert.equal(loaded.state.cheques[0].amount, '1234.50');
   assert.equal(loaded.state.bankBalances.Nabil, 3765.5);
   assert.deepEqual(loaded.state.layouts, { Nabil: { payee: { top: 1.5 } } });
-  assert.deepEqual(loaded.state.printer, { paper: 'Letter', align: 'left', offsetX: 0.1, offsetY: -0.05 });
+  assert.deepEqual(loaded.state.printer, { paper: 'Letter', align: 'left', offsetX: 0.1, offsetY: -0.05, rotate: 0 });
   assert.equal(JSON.parse(store.getItem('cheque-printing-software:v1')).version, BACKUP_VERSION);
 });
 
@@ -735,7 +740,7 @@ test('createBackup and importBackup round-trip the whole state', () => {
   assert.equal(imported.state.cheques[0].id, state.cheques[0].id);
   assert.deepEqual(imported.state.layouts, state.layouts);
   assert.deepEqual(imported.state.bankBalances, state.bankBalances);
-  assert.deepEqual(imported.state.printer, state.printer);
+  assert.deepEqual(imported.state.printer, normalizePrinter(state.printer));
 });
 
 test('importBackup explains why a file is rejected', () => {
@@ -837,4 +842,129 @@ test('compareCheques sorts for display without touching the records', () => {
   // Unknown mode is a no-op, which keeps the record order stable.
   assert.equal(compareCheques(a, b, undefined), 0);
   assert.equal(compareCheques(a, b, 'record'), 0);
+});
+
+// ---------------------------------------------------------------------------
+// Payee history (autocomplete), amount wording and rotated printing
+// ---------------------------------------------------------------------------
+
+test('pushRecentPayee keeps newest first, de-duplicates and caps the list', () => {
+  let list = [];
+  list = pushRecentPayee(list, 'Ram Bahadur', 3);
+  list = pushRecentPayee(list, 'Sita Kumari', 3);
+  assert.deepEqual(list, ['Sita Kumari', 'Ram Bahadur']);
+
+  // A repeat moves to the front instead of duplicating, and matches regardless of case.
+  list = pushRecentPayee(list, 'ram bahadur', 3);
+  assert.deepEqual(list, ['ram bahadur', 'Sita Kumari']);
+
+  assert.equal(pushRecentPayee(list, 'Third', 3).length, 3);
+  assert.deepEqual(pushRecentPayee(['A', 'B', 'C'], 'D', 3), ['D', 'A', 'B'], 'cap drops the oldest');
+  assert.deepEqual(pushRecentPayee(['A'], '   ', 3), ['A'], 'blank names are ignored');
+  assert.deepEqual(pushRecentPayee(undefined, 'X'), ['X'], 'missing list starts a new one');
+  assert.equal(pushRecentPayee([], 'X').length, 1);
+  assert.ok(RECENT_PAYEE_LIMIT >= 10);
+});
+
+test('normalizeRecentPayees cleans stored autocomplete data', () => {
+  assert.deepEqual(normalizeRecentPayees('nope'), []);
+  assert.deepEqual(normalizeRecentPayees([null, '', '  ', 42]), ['42'], 'numbers become strings, blanks drop');
+  assert.deepEqual(normalizeRecentPayees(['Ram', 'ram', 'RAM', 'Sita']), ['Ram', 'Sita']);
+  assert.equal(normalizeRecentPayees(new Array(80).fill('X')).length, 1, 'duplicates collapse before the cap');
+  assert.equal(normalizeRecentPayees(Array.from({ length: 80 }, (_, i) => 'P' + i)).length, RECENT_PAYEE_LIMIT);
+});
+
+test('recent payees survive save, reload and backup', () => {
+  const state = emptyState();
+  state.recentPayees = pushRecentPayee([], 'Ram Bahadur');
+  state.recentPayees = pushRecentPayee(state.recentPayees, 'Sita Kumari');
+
+  const payload = serializeState(state);
+  assert.deepEqual(payload.recentPayees, ['Sita Kumari', 'Ram Bahadur']);
+
+  const store = fakeStorage();
+  saveState(state, store);
+  assert.deepEqual(loadState(store).state.recentPayees, ['Sita Kumari', 'Ram Bahadur']);
+
+  const restored = importBackup(createBackup(state, '2026-12-14T00:00:00.000Z'));
+  assert.equal(restored.ok, true);
+  assert.deepEqual(restored.state.recentPayees, ['Sita Kumari', 'Ram Bahadur']);
+
+  // A backup written before this feature existed simply has no payee list.
+  const legacy = importBackup(JSON.stringify({ cheques: [] }));
+  assert.deepEqual(legacy.state.recentPayees, []);
+});
+
+test('describeAmount shows the figure and the words that will print', () => {
+  assert.equal(describeAmount('1234.50'), 'NPR 1,234.50 \u2014 One Thousand Two Hundred Thirty Four Rupees and 50/100 Only');
+  assert.equal(describeAmount('1500000'), 'NPR 15,00,000.00 \u2014 Fifteen Lakh Rupees and 00/100 Only');
+  assert.equal(describeAmount(''), '');
+  assert.equal(describeAmount('abc'), '');
+  assert.equal(describeAmount('0'), '', 'zero cannot be printed on a cheque');
+});
+
+test('a rotated leaf is placed sideways on the sheet', () => {
+  const leaf = { width: 7.5, height: 3.5 };
+
+  assert.equal(normalizePrinter({ rotate: 90 }).rotate, 90);
+  assert.equal(normalizePrinter({ rotate: 45 }).rotate, 0, 'only 0 and 90 are supported');
+  assert.equal(normalizePrinter(undefined).rotate, 0);
+
+  // Upright: leaf lies across the sheet, centred.
+  const upright = getPrintSheet({ paper: 'A4', align: 'center' }, leaf);
+  assert.deepEqual(upright, { width: 8.27, height: 11.69, css: 'A4 portrait', left: 0.385, top: 0, rotate: 0 });
+  assert.deepEqual(chequePlacement(leaf, upright), { position: 'absolute', left: '0.385in', top: '0in', transform: null, transformOrigin: null });
+
+  // Rotated: the footprint is the swapped leaf (3.5 wide, 7.5 tall).
+  const turned = getPrintSheet({ paper: 'A4', align: 'center', rotate: 90 }, leaf);
+  assert.equal(turned.width, 8.27);
+  assert.equal(turned.css, 'A4 portrait', 'the sheet stays A4 portrait; only the drawing turns');
+  assert.equal(turned.left, 2.385);
+  assert.deepEqual(chequePlacement(leaf, turned), {
+    position: 'absolute',
+    left: '0in',
+    top: '0in',
+    // 2.385 (left) + 3.5 (leaf height) = 5.885, so the rotated corner lands on the leaf area.
+    transform: 'translate(5.885in, 0in) rotate(90deg)',
+    transformOrigin: '0 0',
+  });
+
+  // Cheque-size paper follows the footprint, so the page itself becomes portrait.
+  assert.deepEqual(getPrintSheet({ paper: 'cheque', rotate: 90 }, leaf),
+    { width: 3.5, height: 7.5, css: '3.5in 7.5in', left: 0, top: 0, rotate: 90 });
+});
+
+test('validation measures the rotated footprint', () => {
+  const layout = JSON.parse(JSON.stringify(DEFAULT_LAYOUT));
+  layout.page = { width: 8.5, height: 3.5 }; // an 8.5in leaf does not fit A4 upright
+
+  const upright = validateLayout(layout, { paper: 'A4' });
+  assert.equal(upright.ok, false);
+  assert.match(upright.warnings.join(' '), /wider than A4/);
+
+  const rotated = validateLayout(layout, { paper: 'A4', rotate: 90 });
+  assert.equal(rotated.ok, true, 'turned sideways the same leaf fits an A4 page');
+
+  // A leaf taller than the sheet's width cannot be rescued by rotation.
+  const tooBig = JSON.parse(JSON.stringify(DEFAULT_LAYOUT));
+  tooBig.page = { width: 3.5, height: 9 };
+  const warning = validateLayout(tooBig, { paper: 'A4', rotate: 90 }).warnings.join(' ');
+  assert.match(warning, /wider than A4/);
+  assert.match(warning, /90 degree rotation/);
+});
+
+test('buildPrintPlan carries the placement for rotated pages', () => {
+  const cheque = normalizeCheque({ bankName: 'Nabil', payee: 'Ram', amount: '100', date: '2026-12-14' });
+  const layout = JSON.parse(JSON.stringify(DEFAULT_LAYOUT));
+  const plan = buildPrintPlan([{ cheque, layout, pageSize: { width: 7.5, height: 3.5 } }],
+    { paper: 'A4', align: 'center', rotate: 90 });
+  assert.equal(plan.pages.length, 1);
+  assert.equal(plan.pages[0].sheet.rotate, 90);
+  assert.match(plan.pages[0].placement.transform, /rotate\(90deg\)$/);
+  assert.deepEqual(plan.pageRules, ['@page cheque-size-0 { size: A4 portrait; margin: 0; }']);
+  assert.equal(plan.fallbackCss, 'A4 portrait');
+
+  const upright = buildPrintPlan([{ cheque, layout, pageSize: { width: 7.5, height: 3.5 } }], { paper: 'A4' });
+  assert.equal(upright.pages[0].placement.transform, null);
+  assert.equal(upright.pages[0].placement.left, '0.385in');
 });
