@@ -34,9 +34,9 @@ the exact position of the leaf, and export records to PDF/Excel.
   saved to the layout profile, so the printed leaf follows the preview.
 - 8-box (`DDMMYYYY`) and 6-box (`DDMMYY`) date leaves, plus `DD-MM-YY`/`DD/MM/YY` text dates.
 - The app version is shown in the header, so it is obvious which build a browser has cached.
-- Optional **desktop installers** (Windows setup, macOS dmg, Linux AppImage/deb) built from the
-  same files in CI — see [Desktop app](#desktop-app-optional). The browser version is unchanged
-  and remains the reference for print output.
+- Optional **desktop installers** (Windows setup, macOS dmg) built from the same files in CI
+  with Tauri — a few megabytes, see [Desktop app](#desktop-app-optional). The browser version is
+  unchanged and remains the reference for print output.
 - Layout validation before saving/printing: date boxes that do not match the date format,
   fields that fall outside the leaf, and a leaf that is wider than the paper are all flagged.
 - Duplicate cheque-number warnings per bank, and a "Printed" stamp recorded for every cheque
@@ -94,41 +94,47 @@ printer-type table, the exact browser print dialog settings and a troubleshootin
 ## Desktop app (optional)
 
 The web app is the reference implementation, and it needs no install. If you would rather have
-a desktop shortcut than a browser tab, the same files are wrapped in a thin Electron shell:
+a desktop shortcut than a browser tab, the same files ship as a small native shell built with
+[Tauri](https://tauri.app): it uses the webview already present on the system (WebView2 on
+Windows, WKWebView on macOS) instead of bundling a browser, so **the setup file is a few
+megabytes rather than ~120 MB**.
 
-- **Download** the installer from the **Actions → Desktop installers** run (artifacts named
-  `windows-setup`, `macos`, `linux`) or from a `v*` release, which carries all three.
-- **Windows** — `Cheque-Printer-Setup-<version>.exe`, a normal NSIS installer (choose the
-  folder, desktop shortcut, uninstall entry). It is **not code-signed**, so SmartScreen shows
-  "Windows protected your PC": *More info → Run anyway*.
-- **macOS** — `Cheque-Printer-<version>-<arch>.dmg`. Unsigned, so the first launch needs
-  right-click → **Open**.
-- **Linux** — `.AppImage` (make it executable, run it) or the `.deb`.
+- **Download** from the **Actions → Desktop installers** run (artifacts `windows-setup` and
+  `macos`) or from a `v*` release.
+- **Windows** — `<version>_x64-setup.exe`, a normal installer (per-user, uninstall entry,
+  shortcuts). Unsigned, so SmartScreen shows "Windows protected your PC": *More info → Run
+  anyway*. WebView2 is preinstalled on Windows 10/11; the installer fetches it if missing.
+- **macOS** — `<version>_<arch>.dmg`. Unsigned, so the first launch needs right-click → **Open**.
+- **Linux is not built**: the webview packaging (`webkit2gtk`) was more trouble than it was
+  worth for the audience, and the browser app covers Linux already.
 
 What the shell changes and what it does not:
 
-- The page is served from a custom `app://` origin rather than `file://`, so `localStorage`
-  (your records, layouts, balances) works exactly as in a browser **and persists between
-  launches**. Records live in the app's user-data folder, so keep using **Download Backup**.
-- Printing goes through Electron's print dialog. Backgrounds are on and margins are set to
-  *none* by the **File → Print Cheque…** menu item, matching the browser instructions, but the
-  dialog is the system one — always confirm with a plain-paper test print, and if a printer
-  behaves differently, print from the browser at https://santoshphuyala.github.io/Cheque-printing-software/
-  whose output is what the tests verify.
-- There is no auto-update and no telemetry: reinstall to upgrade.
-- Nothing is committed as a binary. Installers are built in CI
-  (`.github/workflows/desktop.yml`) on `windows-latest`, `ubuntu-latest` and `macos-latest`.
+- The page is served from the webview's own origin, so `localStorage` (records, layouts,
+  balances) works exactly as in a browser and **persists between launches**. Files are embedded
+  in the binary, so the app runs offline and starts instantly.
+- Printing uses the system webview's print dialog. WebView2 is Chromium-based, so output matches
+  the browser; on macOS, WKWebView printing is more limited — verify with a plain-paper test
+  print, and if a printer misbehaves, print from the browser version, whose output is what the
+  print tests cover.
+- No auto-update and no telemetry: reinstall to upgrade.
+- Nothing is committed as a binary. Installers are built in CI (`.github/workflows/desktop.yml`)
+  on `windows-latest` and `macos-latest`.
 
-Building them yourself:
+Building it yourself (needs [Rust](https://rustup.rs) and the platform toolchain):
 
 ```bash
 npm install
-npm run desktop         # run the desktop window from source
-npm run desktop:smoke   # load the app, check storage survives a reload, build the print DOM
-npm run desktop:dist    # installers into dist-desktop/ (needs the host OS for its own target)
+npm run frontend:stage   # copy the app files into dist-web/ (Tauri embeds these)
+npm run desktop:dev      # run the window from source
+npm run desktop:build    # installer into src-tauri/target/release/bundle/
+npm run desktop:smoke    # run the built app: storage, version badge, print DOM — exits non-zero on failure
+npm run desktop:icons    # regenerate src-tauri/icons from build/icon.png
 ```
 
-To cut a release with all three installers attached, push a tag: `git tag v1.1.0 && git push origin v1.1.0`.
+`src-tauri/smoke.js` is the script CI injects into the packaged app: it proves the embedded
+page loaded, `localStorage` works, and the print DOM builds before an installer is published.
+To cut a release with installers attached, push a tag: `git tag v1.2.0 && git push origin v1.2.0`.
 
 ## Print layout calibration
 
@@ -264,10 +270,10 @@ tests still run and the DOM tests are reported as skipped with a reminder to ins
 
 `app.test.js` covers amount-to-words, balances, validation, dates (AD/BS), layout merging and
 validation, print geometry, storage success/failure/corruption, backup/restore, export
-sanitisation and the BS calendar table invariants. `desktop.test.js` checks the packaging setup: that every file the page loads is in
-`build.files` (so an installer cannot ship a blank app), the installer targets and artifact
-names, the icon size, and that the Electron window is sandboxed with an `app://` origin
-registered before ready. `dom.test.js` loads the real `index.html`
+sanitisation and the BS calendar table invariants. `tauri.test.js` checks the packaging setup: that every file the page loads is staged into the
+binary (so an installer cannot ship a blank app), that the Tauri config matches the scripts and
+icons on disk, the Windows/macOS targets, and that the smoke test can actually fail a build.
+`dom.test.js` loads the real `index.html`
 and exercises the form, filters, duplicate guard, printed stamp, layout reset, backup button
 and both destructive actions.
 
@@ -291,10 +297,14 @@ CI runs the same commands on Node 22 and 24 for every push and pull request
 - `bs-calendar.js` — Bikram Sambat calendar data and conversions (2000–2199 BS).
 - `app.test.js` — unit tests for the pure logic and storage paths.
 - `dom.test.js` — jsdom tests for the browser wiring.
-- `desktop/main.js` — the optional Electron shell: window, menu, `app://` file serving, print.
-- `desktop.test.js` — guards the packaging config (packaged files, targets, icon, sandboxing).
-- `build/icon.png`, `build/icon.ico` — app icon for the installers.
-- `.github/workflows/desktop.yml` — builds the installers on Windows, Linux and macOS.
+- `src-tauri/` — the optional Tauri shell: `Cargo.toml`, `src/main.rs` (window + smoke test),
+  `tauri.conf.json` (window, bundle, installers), `capabilities/`, `smoke.js`, `icons/`.
+- `scripts/frontend-files.json` — the exact files embedded into the desktop app.
+- `scripts/stage-frontend.mjs` — copies them to `dist-web/`; `scripts/smoke-desktop.mjs` runs
+  the built app in smoke mode.
+- `tauri.test.js` — guards the packaging setup (staged files, config, targets, icons, smoke).
+- `build/icon.png` — source icon for `npm run desktop:icons`.
+- `.github/workflows/desktop.yml` — builds the installers on Windows and macOS.
 - `vendor/` — pinned copies of Bootstrap CSS, jsPDF, jsPDF-AutoTable and SheetJS, with licenses.
 - `package.json` — test scripts and the single dev dependency (jsdom).
 - `.github/workflows/ci.yml` — CI definition.
@@ -318,7 +328,8 @@ CI runs the same commands on Node 22 and 24 for every push and pull request
 - Browser `localStorage` can be cleared by the user/browser or by "Clear site data"; download a
   backup regularly.
 - The desktop installers are unsigned (no code-signing certificate) and have no auto-update, so
-  Windows SmartScreen and macOS Gatekeeper will ask for confirmation on first launch.
+  Windows SmartScreen and macOS Gatekeeper will ask for confirmation on first launch. Only
+  Windows and macOS are built; Linux users should use the browser app.
 
 ## Contributing
 
