@@ -16,7 +16,10 @@ the exact position of the leaf, and export records to PDF/Excel.
   filtering never touch the wrong row).
 - AD **or** BS (Bikram Sambat) cheque dates, converted with a bundled 2000–2199 BS calendar.
 - Bank-wise running balance tracking, with an over-balance warning.
-- Amount-to-words conversion using Indian/Nepali grouping (Thousand / Lakh / Crore).
+- Amount-to-words conversion using Indian/Nepali grouping (Thousand / Lakh / Crore), shown
+  live under the amount box while you type.
+- **Live preview** of the leaf: the exact element the printer receives, scaled to the page, so
+  font shrink-to-fit and layout problems are visible before a leaf is used.
 - Accepts pasted amounts such as `1,234.50`, `NPR 5000` or `Rs. 1,000`.
 - Print a single cheque or print multiple selected cheques in one print job.
 - A/C Payee crossing mark for `A/c Payee` cheques.
@@ -26,8 +29,10 @@ the exact position of the leaf, and export records to PDF/Excel.
   fields that fall outside the leaf, and a leaf that is wider than the paper are all flagged.
 - Duplicate cheque-number warnings per bank, and a "Printed" stamp recorded for every cheque
   that goes through the print dialog.
+- Payee autocomplete from the names you have used before (kept in this browser only, cleared
+  by "Clear All Data").
 - Export cheque records to PDF and Excel, plus a full JSON **backup/restore** that also covers
-  bank balances, layout profiles and printer settings.
+  bank balances, layout profiles, printer settings and payee history.
 - Filter box, sort options and "select all" for large record lists; sorting is display-only,
   so record numbers and ids never change.
 - Local browser persistence (`localStorage`) with explicit "Load Sample Data" and
@@ -62,6 +67,9 @@ Set this once in **Print Layout Settings → Printer paper**:
 - **Where the leaf is fed:** centre of the tray (most manual-feed slots), against the left
   guide, or against the right guide. Feed the leaf with its long side across the printer and
   the top edge first.
+- **Leaf direction:** *Normal* draws the cheque across the sheet. *Rotated 90°* draws it
+  sideways, for printers that only accept a leaf with its short side leading; the page stays
+  A4 portrait and only the drawing turns. Print a plain-paper test after changing it.
 - **Shift right / Shift down (in):** moves every field by the same amount to correct the
   printer's feed position. Negative values move left / up.
 
@@ -183,7 +191,11 @@ CI runs the same commands on Node 22 and 24 for every push and pull request
   whose BS date cannot be converted is refused at print time rather than printed with an AD date.
 - Cheques are marked printed when the print dialog is opened; if you cancel the dialog, the
   stamp stays (Printing again asks for confirmation).
-- Print alignment depends on printer settings and cheque stock; always test first.
+- Print alignment depends on printer settings and cheque stock; always test first. The 90°
+  rotation is plain CSS on a portrait page, so confirm the direction with a plain-paper test
+  before feeding a leaf sideways.
+- The preview is a screen rendering: it matches the printed geometry, but shadows/anti-aliasing
+  differ from ink on paper.
 - Browser `localStorage` can be cleared by the user/browser or by "Clear site data"; download a
   backup regularly.
 

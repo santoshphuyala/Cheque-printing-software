@@ -175,6 +175,17 @@
     return integerToIndianWords(integer) + ' ' + rupeeLabel + ' and ' + decimal + '/100 Only';
   }
 
+  /**
+   * One-line description of an amount for the entry form: the printed figure plus the words
+   * that will go on the cheque, so the user can check both before spending a leaf.
+   */
+  function describeAmount(amount) {
+    const n = roundMoney(amount);
+    if (!isValidAmount(n)) return '';
+    const figure = formatIndianNumber(n) || formatAmount(n);
+    return 'NPR ' + figure + ' \u2014 ' + numberToWords(n);
+  }
+
   const MAX_NAME_LEN = 80;
   const MAX_PAYEE_LEN = 120;
   const CHEQUE_NO_PATTERN = /^[A-Za-z0-9-]{1,30}$/;
@@ -786,7 +797,10 @@
     Letter: { width: 8.5, height: 11, css: 'letter portrait' },
   };
   const PRINTER_ALIGNS = ['center', 'left', 'right'];
-  const DEFAULT_PRINTER = { paper: 'A4', align: 'center', offsetX: 0, offsetY: 0 };
+  // rotate: 0 = the cheque lies across the sheet (normal). 90 = the cheque is drawn sideways,
+  // for printers that will only take a leaf with its short side leading.
+  const PRINTER_ROTATIONS = [0, 90];
+  const DEFAULT_PRINTER = { paper: 'A4', align: 'center', offsetX: 0, offsetY: 0, rotate: 0 };
 
   function normalizePrinter(printer) {
     const p = printer && typeof printer === 'object' ? printer : {};
@@ -796,21 +810,48 @@
       align: PRINTER_ALIGNS.indexOf(p.align) !== -1 ? p.align : DEFAULT_PRINTER.align,
       offsetX: num(p.offsetX),
       offsetY: num(p.offsetY),
+      rotate: Number(p.rotate) === 90 ? 90 : 0,
     };
   }
 
   // Sheet the browser prints on, and where the cheque sits on it (inches from the sheet's top-left).
+  // A rotated cheque takes its footprint from the swapped leaf dimensions.
   function getPrintSheet(printer, pageSize) {
     const p = normalizePrinter(printer);
     const r = (v) => Math.round(v * 1000) / 1000;
+    const rotated = p.rotate === 90;
+    const footW = rotated ? pageSize.height : pageSize.width;
+    const footH = rotated ? pageSize.width : pageSize.height;
     if (p.paper === 'cheque') {
-      return { width: pageSize.width, height: pageSize.height, css: pageSize.width + 'in ' + pageSize.height + 'in', left: r(p.offsetX), top: r(p.offsetY) };
+      return {
+        width: footW, height: footH, css: footW + 'in ' + footH + 'in',
+        left: r(p.offsetX), top: r(p.offsetY), rotate: p.rotate,
+      };
     }
     const sheet = PAPER_SIZES[p.paper];
     let left = 0;
-    if (p.align === 'center') left = (sheet.width - pageSize.width) / 2;
-    else if (p.align === 'right') left = sheet.width - pageSize.width;
-    return { width: sheet.width, height: sheet.height, css: sheet.css, left: r(left + p.offsetX), top: r(p.offsetY) };
+    if (p.align === 'center') left = (sheet.width - footW) / 2;
+    else if (p.align === 'right') left = sheet.width - footW;
+    return { width: sheet.width, height: sheet.height, css: sheet.css, left: r(left + p.offsetX), top: r(p.offsetY), rotate: p.rotate };
+  }
+
+  /**
+   * CSS transform that draws a cheque of `pageSize` at (left, top) on its sheet.
+   * A 90 degree rotation is taken about the element's top-left corner, which moves the drawing
+   * up and to the left of the origin, so the translation adds the leaf height back.
+   */
+  function chequePlacement(pageSize, sheet) {
+    const r = (v) => Math.round(v * 1000) / 1000;
+    if (sheet.rotate !== 90) {
+      return { position: 'absolute', left: sheet.left + 'in', top: sheet.top + 'in', transform: null, transformOrigin: null };
+    }
+    return {
+      position: 'absolute',
+      left: '0in',
+      top: '0in',
+      transform: 'translate(' + r(sheet.left + pageSize.height) + 'in, ' + r(sheet.top) + 'in) rotate(90deg)',
+      transformOrigin: '0 0',
+    };
   }
 
   // ---------------------------
@@ -870,15 +911,19 @@
       warnings.push('Amount in words: line 2 width runs past the right edge of the cheque.');
     }
 
-    // A leaf wider than the paper it is printed on gets clipped at the sheet edge.
+    // A leaf larger than the paper it is printed on gets clipped at the sheet edge.
     const p = normalizePrinter(printer);
     const sheet = PAPER_SIZES[p.paper];
+    const rotated = p.rotate === 90;
+    const footW = rotated ? pageH : pageW;
+    const footH = rotated ? pageW : pageH;
+    const turned = rotated ? ' after the 90 degree rotation' : '';
     if (sheet && pageW > 0) {
-      if (pageW > sheet.width + 1e-9) {
-        warnings.push('Cheque width (' + pageW.toFixed(2) + ' in) is wider than ' + p.paper + ' (' + sheet.width + ' in), so the right edge will be clipped. Use "Cheque size" paper or a wider sheet.');
+      if (footW > sheet.width + 1e-9) {
+        warnings.push('Cheque width (' + footW.toFixed(2) + ' in' + turned + ') is wider than ' + p.paper + ' (' + sheet.width + ' in), so the edge will be clipped. Use "Cheque size" paper or a wider sheet.');
       }
-      if (pageH > sheet.height + 1e-9) {
-        warnings.push('Cheque height (' + pageH.toFixed(2) + ' in) is taller than ' + p.paper + ', so the bottom will be clipped.');
+      if (footH > sheet.height + 1e-9) {
+        warnings.push('Cheque height (' + footH.toFixed(2) + ' in' + turned + ') is taller than ' + p.paper + ', so the edge will be clipped.');
       }
     }
     return { ok: warnings.length === 0, warnings };
@@ -911,6 +956,7 @@
           width: item.pageSize.width,
           height: item.pageSize.height,
         },
+        placement: chequePlacement(item.pageSize, sheet),
         layoutCheck: validateLayout(item.layout, p),
         dateCheck: resolveChequeDate(item.cheque.date, item.cheque.dateMode),
       });
@@ -931,8 +977,45 @@
   const STORAGE_KEY = 'cheque-printing-software:v1';
   const BACKUP_VERSION = 1;
 
+  const RECENT_PAYEE_LIMIT = 25;
+
+  /**
+   * Most-recently-used payee list for the entry form's autocomplete. Pure: returns a new
+   * list, de-duplicated case-insensitively, newest first, capped at `limit`.
+   */
+  function pushRecentPayee(list, payee, limit) {
+    const max = Number.isFinite(Number(limit)) && Number(limit) > 0 ? Math.floor(Number(limit)) : RECENT_PAYEE_LIMIT;
+    const name = String(payee == null ? '' : payee).trim();
+    const clean = (Array.isArray(list) ? list : [])
+      .map((p) => String(p == null ? '' : p).trim())
+      .filter(Boolean);
+    if (!name) return clean.slice(0, max);
+    const key = name.toLowerCase();
+    const out = [name].concat(clean.filter((p) => p.toLowerCase() !== key));
+    return out.slice(0, max);
+  }
+
+  function normalizeRecentPayees(value, limit) {
+    const max = Number.isFinite(Number(limit)) && Number(limit) > 0 ? Math.floor(Number(limit)) : RECENT_PAYEE_LIMIT;
+    if (!Array.isArray(value)) return [];
+    const seen = {};
+    const out = [];
+    value.forEach((entry) => {
+      const name = String(entry == null ? '' : entry).trim();
+      if (!name) return;
+      const key = name.toLowerCase();
+      if (seen[key]) return;
+      seen[key] = true;
+      out.push(name);
+    });
+    return out.slice(0, max);
+  }
+
   function emptyState() {
-    return { cheques: [], bankBalances: {}, layouts: {}, printer: normalizePrinter(DEFAULT_PRINTER) };
+    return {
+      cheques: [], bankBalances: {}, layouts: {}, recentPayees: [],
+      printer: normalizePrinter(DEFAULT_PRINTER),
+    };
   }
 
   function defaultStorage() {
@@ -956,7 +1039,13 @@
       cleanBalances[k] = Number.isFinite(n) ? n : 0;
     });
     // Older records have no id; normalizeCheque assigns one so edits/prints can be keyed by id.
-    return { cheques, bankBalances: cleanBalances, layouts, printer: normalizePrinter(src.printer) };
+    return {
+      cheques,
+      bankBalances: cleanBalances,
+      layouts,
+      recentPayees: normalizeRecentPayees(src.recentPayees),
+      printer: normalizePrinter(src.printer),
+    };
   }
 
   function parseStoredState(raw) {
@@ -1024,6 +1113,7 @@
       cheques: Array.isArray(src.cheques) ? src.cheques : [],
       bankBalances: src.bankBalances || {},
       layouts: src.layouts || {},
+      recentPayees: normalizeRecentPayees(src.recentPayees),
       printer: normalizePrinter(src.printer),
     };
   }
@@ -1173,6 +1263,12 @@
     const bsMonthSelect = document.getElementById('bsMonth');
     const bsDaySelect = document.getElementById('bsDay');
     const bsDateHint = document.getElementById('bsDateHint');
+    const payeeHistory = document.getElementById('payeeHistory');
+    const amountWordsHint = document.getElementById('amountWordsHint');
+    const previewStage = document.getElementById('chequePreviewStage');
+    const previewScaler = document.getElementById('chequePreviewScaler');
+    const previewMeta = document.getElementById('chequePreviewMeta');
+    const previewNote = document.getElementById('chequePreviewNote');
 
     if (!form || !tbody || !printableArea) return;
 
@@ -1453,6 +1549,17 @@
     if (dateModeAD) dateModeAD.addEventListener('change', function () { if (dateModeAD.checked) onDateModeChange('AD'); });
     if (dateModeBS) dateModeBS.addEventListener('change', function () { if (dateModeBS.checked) onDateModeChange('BS'); });
 
+    if (form) {
+      form.addEventListener('input', renderPreview);
+      form.addEventListener('change', renderPreview);
+    }
+    if (typeof window !== 'undefined' && window.addEventListener) {
+      window.addEventListener('resize', function () {
+        if (typeof requestAnimationFrame === 'function') requestAnimationFrame(renderPreview);
+        else renderPreview();
+      });
+    }
+
     if (bsYearSelect) bsYearSelect.addEventListener('change', function () { populateBsDays(); syncBsHint(); });
     if (bsMonthSelect) bsMonthSelect.addEventListener('change', function () { populateBsDays(); syncBsHint(); });
     if (bsDaySelect) bsDaySelect.addEventListener('change', function () { syncBsHint(); });
@@ -1513,7 +1620,90 @@
         .some((value) => String(value == null ? '' : value).toLowerCase().indexOf(needle) !== -1);
     }
 
+    function renderPayeeHistory() {
+      if (!payeeHistory) return;
+      payeeHistory.textContent = '';
+      normalizeRecentPayees(state.recentPayees).forEach((name) => {
+        const opt = document.createElement('option');
+        opt.value = name;
+        payeeHistory.appendChild(opt);
+      });
+    }
+
+    function renderAmountWords() {
+      if (!amountWordsHint) return;
+      const description = describeAmount(amountInput ? amountInput.value : '');
+      // describeAmount returns "NPR 1,234.50 \u2014 One Thousand ..."; the form shows the words.
+      const split = description.indexOf(' \u2014 ');
+      amountWordsHint.textContent = split === -1 ? '' : 'In words: ' + description.slice(split + 3);
+    }
+
+    /**
+     * Live preview: builds exactly the element the printer receives (same layout, same
+     * shrink-to-fit, same overflow marks), scaled to fit the card, so a leaf is never risked
+     * on an unchecked layout.
+     */
+    function renderPreview() {
+      renderAmountWords();
+      if (!previewStage || !previewScaler) return;
+      const cheque = getFormCheque();
+      const previewable = !!(String(cheque.payee).trim() || String(cheque.amount).trim());
+      previewScaler.innerHTML = '';
+      if (!previewable) {
+        previewStage.style.height = '';
+        previewScaler.style.transform = '';
+        if (previewMeta) previewMeta.textContent = '';
+        if (previewNote) {
+          previewNote.className = 'small-note mb-0 text-muted';
+          previewNote.textContent = 'Enter a payee and an amount to see the cheque as it will print.';
+        }
+        return;
+      }
+
+      const layout = getLayout(state.layouts, cheque.bankName);
+      const pageSize = getPageSize(state.layouts, cheque.bankName);
+      const built = buildChequePrintElement(cheque, layout, pageSize);
+      const chequeEl = built.page.querySelector('.cheque');
+      if (!chequeEl) return;
+      previewScaler.appendChild(chequeEl);
+
+      const pxPerIn = 96;
+      const widthPx = pageSize.width * pxPerIn;
+      const heightPx = pageSize.height * pxPerIn;
+      const room = previewStage.clientWidth - 16;
+      const scale = room > 0 ? Math.min(1, room / widthPx) : 1;
+      previewScaler.style.width = widthPx + 'px';
+      previewScaler.style.height = heightPx + 'px';
+      previewScaler.style.transform = 'scale(' + Math.round(scale * 1000) / 1000 + ')';
+      previewStage.style.height = Math.round(heightPx * scale + 16) + 'px';
+
+      const printer = normalizePrinter(state.printer);
+      if (previewMeta) {
+        previewMeta.textContent = pageSize.width + ' \u00d7 ' + pageSize.height + ' in leaf on ' +
+          (printer.paper === 'cheque' ? 'cheque-size paper' : printer.paper + ' portrait') +
+          (printer.rotate === 90 ? ', rotated 90\u00b0' : '');
+      }
+
+      const notes = [];
+      built.warnings.forEach((w) => notes.push(w));
+      validateLayout(layout, printer).warnings.forEach((w) => notes.push(w));
+      if (String(cheque.date).trim()) {
+        const dateCheck = resolveChequeDate(cheque.date, cheque.dateMode);
+        if (!dateCheck.ok) notes.push(dateCheck.error || 'The date cannot be printed.');
+      }
+      if (!previewNote) return;
+      if (notes.length) {
+        previewNote.className = 'small-note mb-0 text-danger';
+        previewNote.textContent = 'Check before printing: ' + notes.slice(0, 2).join(' ');
+      } else {
+        previewNote.className = 'small-note mb-0 text-muted';
+        previewNote.textContent = 'Ready to print. Run a plain-paper test print before using a real leaf.';
+      }
+    }
+
     function renderCheques() {
+      renderPreview();
+      renderPayeeHistory();
       tbody.innerHTML = '';
       const needle = (filterInput && filterInput.value ? filterInput.value : '').trim().toLowerCase();
       const rows = state.cheques
@@ -1709,6 +1899,7 @@
 
         state.bankBalances = computeBalancesAfterAdd(baseBalances, cheque.bankName, hasOpening ? openingBalance : 0, amountNum);
         state.cheques = state.cheques.concat([cheque]);
+        state.recentPayees = pushRecentPayee(state.recentPayees, cheque.payee, RECENT_PAYEE_LIMIT);
         resetForm();
         renderCheques();
         persistThen('Cheque added.');
@@ -1745,6 +1936,7 @@
       const updated = Object.assign({}, editing, cheque, { id: editing.id, printedAt: editing.printedAt });
       state.bankBalances = computeBalancesAfterEdit(baseBalances, editing, updated);
       state.cheques = state.cheques.map((c) => (c.id === editing.id ? updated : c));
+      state.recentPayees = pushRecentPayee(state.recentPayees, updated.payee, RECENT_PAYEE_LIMIT);
       resetForm();
       renderCheques();
       persistThen('Cheque updated.');
@@ -1962,9 +2154,14 @@
         pageEl.style.width = pagePlan.sheet.width + 'in';
         pageEl.style.height = pagePlan.sheet.height + 'in';
         const chequeEl = pageEl.querySelector('.cheque');
-        chequeEl.style.position = 'absolute';
-        chequeEl.style.left = pagePlan.chequeRect.left + 'in';
-        chequeEl.style.top = pagePlan.chequeRect.top + 'in';
+        const place = pagePlan.placement;
+        chequeEl.style.position = place.position;
+        chequeEl.style.left = place.left;
+        chequeEl.style.top = place.top;
+        if (place.transform) {
+          chequeEl.style.transformOrigin = place.transformOrigin;
+          chequeEl.style.transform = place.transform;
+        }
         pageEl.style.setProperty('page', pagePlan.pageName);
         printableArea.appendChild(pageEl);
       });
@@ -2255,7 +2452,11 @@
           'Layout profiles are kept. Download a backup first if you may need these records.'
         );
         if (!ok) return;
-        state = { cheques: [], bankBalances: {}, layouts: state.layouts || {}, printer: state.printer };
+        // Payee names are customer data, so clearing records clears the autocomplete too.
+        state = {
+          cheques: [], bankBalances: {}, layouts: state.layouts || {}, recentPayees: [],
+          printer: state.printer,
+        };
         editId = null;
         clearState();
         resetForm();
@@ -2385,6 +2586,7 @@
       align: document.getElementById('printerAlign'),
       offsetX: document.getElementById('printerOffsetX'),
       offsetY: document.getElementById('printerOffsetY'),
+      rotate: document.getElementById('printerRotate'),
     };
 
     function readPrinterForm() {
@@ -2404,10 +2606,12 @@
       printerInputs[k].addEventListener('change', function () {
         state.printer = readPrinterForm();
         fillPrinterForm();
+        renderPreview();
         persistThen('Printer paper setting saved.');
       });
     });
     fillPrinterForm();
+    renderPreview();
 
     const saveLayoutBtn = document.getElementById('saveLayoutBtn');
     if (saveLayoutBtn) {
@@ -2426,6 +2630,7 @@
         state.layouts = state.layouts || {};
         state.layouts[profile] = layout;
         if (!persist()) return;
+        renderPreview();
         setStatus('Layout saved for ' + label + '.', check.ok ? 'success' : 'warn');
       });
     }
@@ -2547,6 +2752,11 @@
     getPrintSheet,
     validateLayout,
     buildPrintPlan,
+    chequePlacement,
+    pushRecentPayee,
+    normalizeRecentPayees,
+    describeAmount,
+    RECENT_PAYEE_LIMIT,
     normalizePrinter,
     DEFAULT_PRINTER,
     DEFAULT_LAYOUT,

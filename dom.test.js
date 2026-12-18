@@ -137,6 +137,15 @@ function fillCheque(window, fields) {
   window.document.getElementById('chequeType').value = 'Bearer';
 }
 
+function previewNote(window) {
+  const el = window.document.getElementById('chequePreviewNote');
+  return el ? el.textContent : '';
+}
+
+function previewCheque(window) {
+  return window.document.querySelector('#chequePreviewScaler .cheque');
+}
+
 function submit(window) {
   const form = window.document.getElementById('chequeForm');
   form.dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
@@ -395,7 +404,7 @@ domTest('Load Sample Data keeps the saved layout profiles and printer settings',
   const state = stored(window);
   assert.equal(state.cheques.length, 3, 'sample records replaced the old record');
   assert.deepEqual(state.layouts, { 'Nabil Bank': { payee: { top: 1.42 } } }, 'calibration kept');
-  assert.deepEqual(state.printer, { paper: 'Letter', align: 'left', offsetX: 0.1, offsetY: 0 });
+  assert.deepEqual(state.printer, { paper: 'Letter', align: 'left', offsetX: 0.1, offsetY: 0, rotate: 0 });
   assert.match(doc.getElementById('statusMessage').textContent, /layout profiles kept/i);
 });
 
@@ -549,4 +558,151 @@ domTest('sorting reorders rows but keeps record numbers and checkbox ids', () =>
   visible = rows(window);
   assert.match(visible[0].textContent, /Small/);
   assert.equal(visible[0].children[1].textContent, '1');
+});
+
+// ---------------------------------------------------------------------------
+// Live preview, payee autocomplete, amount wording and rotated printing
+// ---------------------------------------------------------------------------
+
+domTest('the preview panel renders the cheque as it will print and tracks the form', () => {
+  const { window, doc } = boot();
+  const note = doc.getElementById('chequePreviewNote');
+  assert.match(note.textContent, /Enter a payee and an amount/);
+  assert.equal(previewCheque(window), null, 'nothing is previewed before there is a cheque');
+
+  setValue(window, 'payee', 'Ram Bahadur Shrestha');
+  setValue(window, 'amount', '1234.50');
+  setValue(window, 'date', '2026-12-14');
+
+  const cheque = previewCheque(window);
+  assert.ok(cheque, 'a cheque element is previewed');
+  const text = cheque.textContent;
+  assert.match(text, /Ram Bahadur Shrestha/);
+  assert.match(text, /One Thousand Two Hundred Thirty Four Rupees and 50\/100 Only/, 'words match what prints');
+  assert.match(text, /1,234\.50/, 'figure uses lakh grouping');
+  assert.match(text, /14122026/, 'date prints one digit per box');
+  assert.match(doc.getElementById('chequePreviewMeta').textContent, /7\.5 . 3\.5 in leaf on A4 portrait/);
+  assert.match(note.textContent, /Ready to print/);
+});
+
+domTest('the preview is inside the app shell, so it can never be printed', () => {
+  const { doc } = boot();
+  const container = doc.querySelector('.container');
+  assert.ok(container, 'the app shell exists');
+  assert.ok(container.contains(doc.getElementById('chequePreviewStage')),
+    'preview lives inside .container, which @media print hides');
+  assert.equal(container.contains(doc.getElementById('printableArea')), false,
+    'the real print area must stay outside .container');
+});
+
+domTest('the preview scales down to fit a narrow card without distortion', () => {
+  const { window, doc } = boot();
+  const stage = doc.getElementById('chequePreviewStage');
+  // jsdom has no layout, so give the stage a width as a phone-width card would report.
+  Object.defineProperty(stage, 'clientWidth', { value: 400, configurable: true });
+
+  setValue(window, 'payee', 'Ram Bahadur');
+  setValue(window, 'amount', '100');
+
+  const scaler = doc.getElementById('chequePreviewScaler');
+  // 7.5in leaf = 720px at 96dpi; 400px card minus 16px padding = 384px of room.
+  assert.equal(scaler.style.width, '720px');
+  assert.equal(scaler.style.height, '336px');
+  assert.equal(scaler.style.transform, 'scale(0.533)');
+  assert.ok(scaler.classList.contains('cheque-preview-scaler'), 'the CSS class supplies transform-origin: top left');
+  assert.equal(stage.style.height, '195px', 'the card is only as tall as the scaled leaf');
+});
+
+domTest('the preview follows the bank layout, the cheque type and the printer rotation', () => {
+  const { window, doc } = boot();
+
+  setValue(window, 'bankNameInput', 'Nabil Bank');
+  setValue(window, 'payee', 'Sita Kumari');
+  setValue(window, 'amount', '2500');
+  assert.equal(previewCheque(window).querySelector('.cheque-ac-payee'), null, 'Bearer has no crossing');
+
+  // A/c Payee adds the crossing mark, exactly as on paper.
+  const typeSelect = doc.getElementById('chequeType');
+  typeSelect.value = 'A/c Payee';
+  typeSelect.dispatchEvent(new window.Event('change', { bubbles: true }));
+  const crossing = previewCheque(window).querySelector('.cheque-ac-payee');
+  assert.ok(crossing);
+  assert.match(crossing.textContent, /A\/C PAYEE ONLY/);
+
+  // Rotating for a sideways feed is reflected in the caption.
+  const rotate = doc.getElementById('printerRotate');
+  rotate.value = '90';
+  rotate.dispatchEvent(new window.Event('change', { bubbles: true }));
+  assert.match(doc.getElementById('chequePreviewMeta').textContent, /rotated 90/);
+});
+
+domTest('the preview warns when the saved layout would print off the leaf', () => {
+  const storage = storageWithCheques([], {
+    layouts: { __default__: { date: { left: 6.5 } } },
+  });
+  const { window, doc } = boot({ storage });
+
+  setValue(window, 'payee', 'Ram Bahadur');
+  setValue(window, 'amount', '100');
+  const note = doc.getElementById('chequePreviewNote');
+  assert.match(note.textContent, /past the 7.50 in cheque edge/);
+  assert.match(note.className, /text-danger/);
+});
+
+domTest('the form shows the amount in words while typing', () => {
+  const { window, doc } = boot();
+  const hint = doc.getElementById('amountWordsHint');
+  assert.equal(hint.textContent, '');
+
+  setValue(window, 'amount', '1500000');
+  assert.match(hint.textContent, /^In words: Fifteen Lakh Rupees and 00\/100 Only$/);
+
+  setValue(window, 'amount', 'nonsense');
+  assert.equal(hint.textContent, '', 'invalid input shows nothing rather than a wrong amount');
+});
+
+domTest('recent payees are suggested, kept across reload and cleared with the records', () => {
+  const { window, doc } = boot();
+  const datalist = doc.getElementById('payeeHistory');
+  assert.equal(datalist.tagName, 'DATALIST');
+  assert.equal(datalist.options.length, 0);
+  assert.equal(doc.getElementById('payee').getAttribute('list'), 'payeeHistory');
+
+  fillCheque(window, { payee: 'Ram Bahadur' });
+  submit(window);
+  fillCheque(window, { payee: 'Sita Kumari' });
+  submit(window);
+
+  assert.deepEqual(Array.from(datalist.options).map((o) => o.value), ['Sita Kumari', 'Ram Bahadur']);
+
+  // Persisted, so the next visit still suggests them.
+  const saved = JSON.parse(window.localStorage.getItem(STORAGE_KEY));
+  assert.deepEqual(saved.recentPayees, ['Sita Kumari', 'Ram Bahadur']);
+
+  // A restored backup brings them back too.
+  const backup = JSON.stringify({ cheques: [], recentPayees: ['Gita Sharma'] });
+  const restored = window.ChequeApp.importBackup(backup);
+  // Spread into a Node array: the app's array comes from the jsdom realm.
+  assert.deepEqual(Array.from(restored.state.recentPayees), ['Gita Sharma']);
+
+  // Clearing records clears the customer names as well, but keeps layouts.
+  doc.getElementById('clearDataBtn').click();
+  assert.equal(datalist.options.length, 0);
+  assert.equal(JSON.parse(window.localStorage.getItem(STORAGE_KEY)).recentPayees.length, 0);
+});
+
+domTest('the rotate setting is saved with the printer settings', () => {
+  const { window, doc } = boot();
+  const rotate = doc.getElementById('printerRotate');
+  assert.equal(rotate.value, '0');
+
+  rotate.value = '90';
+  rotate.dispatchEvent(new window.Event('change', { bubbles: true }));
+
+  const saved = JSON.parse(window.localStorage.getItem(STORAGE_KEY));
+  assert.equal(saved.printer.rotate, 90);
+
+  // And a reload restores it into the control.
+  const again = boot({ storage: storageWithCheques([], { printer: saved.printer }) });
+  assert.equal(again.doc.getElementById('printerRotate').value, '90');
 });
