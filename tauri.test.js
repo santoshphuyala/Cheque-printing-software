@@ -141,6 +141,11 @@ test('the shell is minimal and the smoke test can actually fail the build', () =
   const wrapper = fs.readFileSync(path.join(ROOT, 'scripts', 'smoke-desktop.mjs'), 'utf8');
   assert.match(wrapper, /smoke-report\.json/);
   assert.match(wrapper, /process\.exit\(1\)/);
+  // It is an ES module: `require` here throws at runtime with "require is not defined",
+  // which is exactly how the first Tauri build failed its smoke step.
+  assert.equal(/\brequire\s*\(/.test(wrapper), false, 'no CommonJS require in the .mjs wrapper');
+  assert.match(wrapper, /^import .*node:child_process/m, 'it imports with ESM syntax');
+  assert.match(wrapper, /fileURLToPath\(import\.meta\.url\)/, 'ESM has no __dirname');
 });
 
 test('Electron is completely gone, so the download stays small', () => {
